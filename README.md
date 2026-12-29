@@ -20,7 +20,10 @@ artwork. **Bring your own disc.**
 
 ## Status
 
-**Latest release: [`v0.2.0`](https://github.com/RogerioSobrinho/PS5_SSX3/releases/tag/v0.2.0).**
+**Latest release: [`v0.2.1`](https://github.com/RogerioSobrinho/PS5_SSX3/releases/tag/v0.2.1).**
+The new [first-run installer](#install) passed extraction tests on Linux.
+PS5 testing of the installer, USB access and launch after extraction is pending.
+
 The port has been confirmed on a jailbroken PS5 at 3840 × 2160 and 60 fps, with
 the home-screen artwork, the 4:3 menu side-bar art, DualSense input and the
 PlayStation button layout. Private development builds have run in Snow Jam and
@@ -37,7 +40,7 @@ excludes the HD texture pack.
 | Saves and system | `/data/SSX3/save-local/` and `/data/SSX3/system-local/` |
 | Logs and cache | `/data/SSX3/logs/` and `/data/SSX3/radv-shader-cache/` |
 | HD textures | Optional player-supplied pack in `hd-textures/`; none is included |
-| Public build art | Original placeholder `icon0.png`, `pic0.dds` and in-game menu side-bar art made for this port; no game artwork |
+| Default source build art | Original placeholder `icon0.png`, `pic0.dds` and in-game menu side-bar art made for this port |
 
 Advanced haptics and adaptive triggers are experimental and still being tested
 on hardware. Timing figures above come from private development builds. A
@@ -61,7 +64,7 @@ You can also build that folder yourself from source; see
 - Your own European SSX 3 disc for the **original Xbox**. Other
   platforms, NTSC-U and modified executables are unsupported.
 
-**First-run installer (v0.2.1 test builds)**
+**First-run installer (v0.2.1)**
 
 1. Leave at least 3 GB free for extraction in addition to the image. Place
    your `.iso` or `.xiso.iso` in `/data/SSX3/` or at the root of a USB drive.
@@ -107,8 +110,7 @@ python3 tools/check_disc.py "$HOME/discs/SSX3"
 original placeholder `sce_sys/icon0.png` (512 × 512 PNG) and
 `sce_sys/pic0.dds` (3840 × 2160 BC7) made for this port; they contain no game
 artwork and can be replaced with your own compatible art.
-The in-game 4:3 menu side bars use the port's original
-placeholder side-bar art embedded at build time, not game artwork. If using
+The default source build embeds placeholder art for the 4:3 menu side bars. If using
 ShadowMountPlus and the title does not appear on the home screen, check
 `/data/shadowmount/debug.log`.
 
