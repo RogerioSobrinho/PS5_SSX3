@@ -33,6 +33,24 @@ static uint32_t update_crc(uint32_t v, const unsigned char *p, size_t n)
     return v;
 }
 
+/* Identify the PAL executable before writing anything. Use the same check
+ * on a manually supplied file so an equal-sized wrong revision cannot boot. */
+static int valid_xbe(xiso *iso, const xiso_entry *entry, int fd)
+{
+    unsigned char buf[16384];
+    uint32_t crc = ~0u;
+    init_crc();
+    for (size_t pos = 0; pos < files[0].size;) {
+        size_t n = files[0].size - pos;
+        if (n > sizeof buf) n = sizeof buf;
+        long long got = iso ? xiso_pread(iso, entry, buf, n, pos) : read(fd, buf, n);
+        if (got <= 0) return 0;
+        crc = update_crc(crc, buf, (size_t)got);
+        pos += (size_t)got;
+    }
+    return ~crc == files[0].crc;
+}
+
 int disc_ready(const char *dir)
 {
     char path[768];
@@ -42,7 +60,33 @@ int disc_ready(const char *dir)
         snprintf(path, sizeof path, "%s/%s", dir, files[i].name);
         if (stat(path, &st) || !S_ISREG(st.st_mode) || st.st_size != files[i].size) return 0;
     }
-    return 1;
+    snprintf(path, sizeof path, "%s/default.xbe", dir);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    int valid = valid_xbe(NULL, NULL, fd);
+    close(fd);
+    return valid;
+}
+
+static const char *inspect(xiso *iso, xiso_entry *entries)
+{
+    for (size_t i = 0; i < COUNT; i++) {
+        if (!xiso_find(iso, files[i].name, &entries[i]) || entries[i].is_dir ||
+            entries[i].size != files[i].size)
+            return "Choose a complete European SSX 3 Xbox ISO.";
+    }
+    if (!valid_xbe(iso, entries, -1)) return "Check the disc region and image integrity.";
+    return NULL;
+}
+
+const char *disc_check_image(const char *image)
+{
+    xiso_entry entries[COUNT];
+    xiso *iso = xiso_open(image, NULL, 0);
+    if (!iso) return "Cannot read ISO. Check the file and drive.";
+    const char *error = inspect(iso, entries);
+    xiso_close(iso);
+    return error;
 }
 
 /* A new staging folder belongs exclusively to this attempt. */
@@ -114,12 +158,9 @@ const char *disc_install(const char *image, const char *dir, int (*progress)(int
         fprintf(stderr, "[Setup] %s\n", why);
         return "Cannot read Xbox ISO";
     }
-    const char *error = "Use SSX 3 Europe for original Xbox";
-    for (size_t i = 0; i < COUNT; i++) {
-        if (!xiso_find(iso, files[i].name, &entries[i]) || entries[i].is_dir ||
-            entries[i].size != files[i].size) goto out;
-        total += entries[i].size;
-    }
+    const char *error = inspect(iso, entries);
+    if (error) goto out;
+    for (size_t i = 0; i < COUNT; i++) total += entries[i].size;
     error = "Out of memory";
     buf = malloc(BLOCK);
     if (!buf) goto out;
@@ -132,7 +173,6 @@ const char *disc_install(const char *image, const char *dir, int (*progress)(int
         if (!mkdir(stage, 0755)) break;
         if (errno != EEXIST) goto out;
     }
-    init_crc();
     for (size_t i = 0; i < COUNT; i++) {
         error = copy_file(iso, &entries[i], i, stage, buf, &done, total, progress);
         if (error) { discard(stage); goto out; }

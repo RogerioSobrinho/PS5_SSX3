@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 extern int disc_ready(const char *);
+extern const char *disc_check_image(const char *);
 extern const char *disc_install(const char *, const char *, int (*)(int));
 static int last, cancel;
 static int progress(int p)
@@ -14,6 +15,7 @@ static int progress(int p)
 int main(int argc, char **argv)
 {
     assert(argc == 4 && !disc_ready(argv[2]));
+    assert(disc_check_image(argv[3]) && !disc_check_image(argv[1]));
     assert(disc_install(argv[3], argv[2], progress));
     assert(!disc_ready(argv[2]));
     cancel = 1;

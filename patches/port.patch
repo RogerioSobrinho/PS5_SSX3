@@ -44,7 +44,7 @@ index 91b37ec..14a0007 100644
 +elseif(PS5)
 +    # [ps5 port] The SDK's stubs for the DualSense and user service; the maths
 +    # and threads are in libc (m and pthread are the "m" target and a no-op).
-+    target_link_libraries(${PROJECT_NAME} PRIVATE ScePad SceUserService SceAudioOut ps5platform pthread m)
++    target_link_libraries(${PROJECT_NAME} PRIVATE ScePad SceUserService SceAudioOut SceSystemService ps5platform pthread m)
 +    target_compile_options(${PROJECT_NAME} PRIVATE -fno-strict-aliasing -fwrapv -ffp-contract=off)
  else()
      target_link_libraries(${PROJECT_NAME} PRIVATE m pthread dl)

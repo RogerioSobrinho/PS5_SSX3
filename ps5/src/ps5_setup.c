@@ -20,6 +20,22 @@
 
 static char s_root[256];
 
+/* The app CRT calls this hook after main returns. The shell owns title
+ * shutdown. Keep the process alive while it handles the request. */
+extern int sceSystemServiceLoadExec(const char *, const char *const *);
+void catchReturnFromMain(int status)
+{
+    fprintf(stderr, "[PS5] main returned %d; requesting title close\n", status);
+    (fflush)(stdout);
+    (fflush)(stderr);
+    int rc = sceSystemServiceLoadExec("exit", NULL);
+    if (rc < 0) {
+        fprintf(stderr, "[PS5] Shell close failed: 0x%x; close the title from Home\n", (unsigned)rc);
+        (fflush)(stderr);
+    }
+    for (;;) sleep(1);
+}
+
 const char *ps5_root(void)
 {
     static const char *const cand[] = { SSX3_PS5_ROOT, SSX3_PS5_ROOT_ALT };
@@ -265,5 +281,5 @@ void ps5_setup(void)
         if (mmio_trap_load_code(code) != 0)
             fprintf(stderr, "[PS5] code.bin missing (MMIO trap will not decode)\n");
     }
-    fprintf(stderr, "[PS5] game dir %s (root %s)\n", buf, root);
+    fprintf(stderr, "[PS5] app game dir %s (root %s)\n", getenv("RECOMP_GAME_DIR"), root);
 }
