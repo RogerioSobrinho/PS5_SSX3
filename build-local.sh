@@ -52,5 +52,5 @@ cmake -S . -B build/ps5 -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DSSX3_DEPS_CHECK=OFF -DSSX3_VULKAN=ON
 ninja -C build/ps5 -j "${JOBS:-4}" ssx3_recomp
 bash ps5/tools/ps5_package.sh build/ps5 "$tri"
-echo "Private output: $game/build/ps5/ps5-app/PPSA92049"
+echo "Private output: $game/build/ps5/ps5-app/PPSA92048"
 echo "Keep all generated files private. Supply your own default.xbe and data/ in GameData/."

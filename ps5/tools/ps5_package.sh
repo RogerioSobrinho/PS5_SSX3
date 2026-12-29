@@ -13,7 +13,7 @@ set -euo pipefail
 
 build=$(realpath "${1:?cmake build dir}")
 tri=$(realpath "${2:?ps5-plume-triangle checkout}")
-title_id=PPSA92049
+title_id=PPSA92048
 port=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 
 sdk_root=${PS5_PAYLOAD_SDK:-$tri/.deps/native/ps5-payload-sdk}
@@ -120,7 +120,7 @@ EOF
 # Home-screen art: prefer ps5/assets/sce_sys/ when present, else the placeholder.
 art="$port/ps5/assets"
 [[ -d "$port/ps5/assets/sce_sys" ]] && art="$port/ps5/assets/sce_sys"
-for asset in icon0.png pic0.png; do
+for asset in icon0.png pic0.dds; do
     src="$art/$asset"
     [[ -f $src ]] || src="$port/ps5/assets/$asset"
     [[ -f $src ]] && cp "$src" "$app/sce_sys/$asset"

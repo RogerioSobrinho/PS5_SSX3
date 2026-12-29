@@ -3,7 +3,7 @@
 
 Outputs:
   icon0.png    512x512 home-screen icon
-  pic0.png     3840x2160 home-screen background
+  pic0.png     3840x2160 home-screen background (encoded to pic0.dds BC7)
   sidebar.png  512x320 transparent in-game menu side-bar art
 
 Everything is drawn from scratch with Pillow; no game textures, logos or

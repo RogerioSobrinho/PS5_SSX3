@@ -20,15 +20,12 @@ artwork. **Bring your own disc.**
 
 ## Status
 
-**Latest published build: [`v0.1.0-test1`](https://github.com/RogerioSobrinho/PS5_SSX3/releases/tag/v0.1.0-test1).**
-A public test build installed and ran on a jailbroken PS5. That test exposed
-missing home-screen artwork and missing artwork in the 4:3 menu side bars;
-this revision adds the console's `icon0.png` / `pic0.png` home-screen layout
-and restores the original placeholder side-bar art in the menu bars. The artwork update still needs its own console check, and the
-latest published package does not contain it yet. Private development builds
-have run on hardware in Snow Jam and Metro City at 3840 × 2160 and 60 fps. The
-public source configuration uses original placeholder art and excludes the HD
-texture pack.
+**Latest release: [`v0.2.0`](https://github.com/RogerioSobrinho/PS5_SSX3/releases/tag/v0.2.0).**
+The port has been confirmed on a jailbroken PS5 at 3840 × 2160 and 60 fps, with
+the home-screen artwork, the 4:3 menu side-bar art, DualSense input and the
+PlayStation button layout. Private development builds have run in Snow Jam and
+Metro City. The public source configuration uses original placeholder art and
+excludes the HD texture pack.
 
 | Area | State |
 | --- | --- |
@@ -40,19 +37,17 @@ texture pack.
 | Saves and system | `/data/SSX3/save-local/` and `/data/SSX3/system-local/` |
 | Logs and cache | `/data/SSX3/logs/` and `/data/SSX3/radv-shader-cache/` |
 | HD textures | Optional player-supplied pack in `hd-textures/`; none is included |
-| Public build art | Original placeholder `icon0.png`, `pic0.png` and in-game menu side-bar art made for this port; no game artwork |
+| Public build art | Original placeholder `icon0.png`, `pic0.dds` and in-game menu side-bar art made for this port; no game artwork |
 
 Advanced haptics and adaptive triggers are experimental and still being tested
-on hardware. The public test build has not yet confirmed those effects or the
-updated artwork on every console; timing figures above come from private
-development builds. A locally built executable is private; see
-[Build](#build).
+on hardware. Timing figures above come from private development builds. A
+locally built executable is private; see [Build](#build).
 
 ## Install
 
 Official release packages are attached to
 [GitHub Releases](https://github.com/RogerioSobrinho/PS5_SSX3/releases). The
-current public test build is `PPSA92049.zip`; it contains the `PPSA92049`
+latest release is `PPSA92048.zip`; it contains the `PPSA92048`
 folder with the port, original placeholder art, licence files and no game
 files. You can also build that folder yourself from source; see
 [Build](#build).
@@ -68,16 +63,16 @@ files. You can also build that folder yourself from source; see
 
 **Layout**
 
-Copy the app folder to `/data/homebrew/PPSA92049/` so that it looks like this:
+Copy the app folder to `/data/homebrew/PPSA92048/` so that it looks like this:
 
 ```text
-/data/homebrew/PPSA92049/
+/data/homebrew/PPSA92048/
   eboot.bin
   code.bin
   sce_module/libc.prx
   sce_sys/param.json
   sce_sys/icon0.png
-  sce_sys/pic0.png
+  sce_sys/pic0.dds
   GameData/
     default.xbe
     data/
@@ -90,9 +85,9 @@ source folder first:
 python3 tools/check_disc.py "$HOME/discs/SSX3"
 ```
 
-`PPSA92049` is a provisional local title identifier. The repository ships
+`PPSA92048` is the title identifier used by this port. The repository ships
 original placeholder `sce_sys/icon0.png` (512 × 512 PNG) and
-`sce_sys/pic0.png` (3840 × 2160 PNG) made for this port; they contain no game
+`sce_sys/pic0.dds` (3840 × 2160 BC7) made for this port; they contain no game
 artwork and can be replaced with your own compatible art.
 The in-game 4:3 menu side bars use the port's original
 placeholder side-bar art embedded at build time, not game artwork. If using
@@ -195,7 +190,7 @@ No HD texture pack and no PlayStation button-prompt atlas are included in the
 repository or release zip. The DDS files are Bl4ckH4nd's work and derived from
 the game's textures, so they are not covered by this project's GPL licence and
 are not redistributed here. At startup the runtime looks for a pack in
-`/data/homebrew/PPSA92049/hd-textures/` containing `ssx3_map.txt` and the `.dds`
+`/data/homebrew/PPSA92048/hd-textures/` containing `ssx3_map.txt` and the `.dds`
 files it names. If no pack is present, the game uses its own textures and the
 log contains `[HDTEX] no texture packs: the game's own textures`. Clearing
 `/data/SSX3/radv-shader-cache/` is safe; the game recreates it.
@@ -209,7 +204,7 @@ To use it:
 1. Download [SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp/releases/latest)
    (`SSX3-recomp.zip` includes its `hd-textures/` folder).
 2. Extract `SSX3-recomp/hd-textures/` into
-   `/data/homebrew/PPSA92049/hd-textures/`, keeping `ssx3_map.txt` and the
+   `/data/homebrew/PPSA92048/hd-textures/`, keeping `ssx3_map.txt` and the
    `.dds` files together.
 3. Start the game. The log reports the loaded pack; only textures listed in the
    map are replaced, and unmatched textures keep the Xbox originals.
@@ -236,7 +231,7 @@ python3 tools/check_disc.py "$HOME/discs/SSX3"
 bash build-local.sh "$HOME/discs/SSX3" "$HOME/sources/ps5-plume-triangle" "$HOME/ssx3-private"
 ```
 
-The output is `$HOME/ssx3-private/port/build/ps5/ps5-app/PPSA92049/`; see
+The output is `$HOME/ssx3-private/port/build/ps5/ps5-app/PPSA92048/`; see
 [BUILD.md](BUILD.md) for how to obtain and prepare the pinned sources and the
 Python environment. The build directory must be new and private: it contains
 the player's executable, analysis files, translated C, object files and a
@@ -283,10 +278,9 @@ workflow also applies the patches against the pinned upstream revisions.
 - Only the European original Xbox release is supported. `tools/check_disc.py`
   verifies the SHA-256 of `default.xbe` and CRC-32 and size for four key files;
   it does not prove every remaining disc file is intact.
-- A public test build installed and ran on a jailbroken PS5. The artwork update
-  in this revision (home-screen art and menu side-bar art) still needs a
-  second console check. Its title ID `PPSA92049` is provisional; the public
-  repository ships original placeholder art.
+- The public test build and the final release installed and ran on a jailbroken
+  PS5. Its title ID `PPSA92048` is used by the public repository, which ships
+  original placeholder art.
 - There is no RecompStore listing yet. Selecting a disc in a store or setup
   helper is not available for this title yet; the store cannot compile this
   port on the console. The `store/setup.example.json` fragment is integration

@@ -31,17 +31,17 @@ The script uses `git archive` to read SSX3-recomp `78dcadfff0415e29c639bfedc5b67
 
 ## Private deployment
 
-The expected output is `port/build/ps5/ps5-app/PPSA92049/` under the work directory. `PPSA92049` is a provisional local identifier. Check for an existing installation before copying anything. The output includes original placeholder `sce_sys/icon0.png` and `pic0.png`, and has no game dump. The build converts the menu side-bar PNG into the private `src/vk/icon_side.h`; no generated header is kept in the repository. A launcher may require your own compatible artwork.
+The expected output is `port/build/ps5/ps5-app/PPSA92048/` under the work directory. `PPSA92048` is the title identifier used by this port. Check for an existing installation before copying anything. The output includes original placeholder `sce_sys/icon0.png` and `pic0.dds`, and has no game dump. The build converts the menu side-bar PNG into the private `src/vk/icon_side.h`; no generated header is kept in the repository. A launcher may require your own compatible artwork.
 
 `ps5/assets/` holds the original game-free placeholder artwork: `icon0.png`
-(512 × 512), `sidebar.png` (512 × 320 RGBA) and `pic0.png` (3840 × 2160).
+(512 × 512), `sidebar.png` (512 × 320 RGBA) and `pic0.dds` (3840 × 2160 BC7).
 `ps5/tools/make_placeholder_art.py` regenerates the PNG
 sources if the placeholder design changes (it needs Pillow and DejaVu Sans
 Bold, not part of the build). `ps5/tools/png_to_side_header.py` converts the
 side-bar PNG using only the Python standard library and runs automatically in
 `build-local.sh`.
 
-Copy your own `default.xbe` and `data/` into the output's `GameData/` directory. On a compatible PS5 homebrew environment the intended layout is `/data/homebrew/PPSA92049/GameData/default.xbe` and `/data/homebrew/PPSA92049/GameData/data/`. Keep your local output private even before adding your data: `eboot.bin` contains translated functions and `code.bin` contains a copy of its executable segment for MMIO decoding. Do not commit or upload your own build. Official release packages, if published, are assembled by the maintainer from this source and contain no game files.
+Copy your own `default.xbe` and `data/` into the output's `GameData/` directory. On a compatible PS5 homebrew environment the intended layout is `/data/homebrew/PPSA92048/GameData/default.xbe` and `/data/homebrew/PPSA92048/GameData/data/`. Keep your local output private even before adding your data: `eboot.bin` contains translated functions and `code.bin` contains a copy of its executable segment for MMIO decoding. Do not commit or upload your own build. Official release packages, if published, are assembled by the maintainer from this source and contain no game files.
 
 Saves and system state use `/data/SSX3/save-local` and `/data/SSX3/system-local`. Optional `ps5.ini` and `dualsense.ini` files go under `/data/SSX3/`; see [examples](examples/). The configuration, logs and shader cache are shared with other builds using this directory. Use `triggers=0` to disable adaptive resistance, `pcm=0` for conventional rumble, or `fps=1` in `ps5.ini` for the frame counter.
 

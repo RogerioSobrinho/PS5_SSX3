@@ -11,12 +11,12 @@ examples/dualsense.ini examples/ps5.ini
 licenses/DefJam-MIT.txt licenses/LGPL-2.1.txt
 licenses/xboxrecomp-MIT.txt licenses/xboxrecomp-NOTICE.txt
 patches/port.patch patches/toolkit.patch
-ps5/assets/icon0.png ps5/assets/pic0.png ps5/assets/sidebar.png
+ps5/assets/icon0.png ps5/assets/pic0.dds ps5/assets/sidebar.png
 ps5/cmake/ps5-toolchain.cmake ps5/cmake/ps5.cmake ps5/include/ps5_quiet_fflush.h
 ps5/src/apu_ps5.c ps5/src/ds_pcm.h ps5/src/ds_trigger.h ps5/src/dualsense_ps5.c
 ps5/src/fb_present_ps5.c ps5/src/input_ps5.c ps5/src/ps5_libc_compat.c
 ps5/src/ps5_setup.c ps5/src/vkr_ps5.c ps5/tests/dualsense_test.c ps5/tests/pcm_test.h
-ps5/tools/gen_vk_loader.py ps5/tools/make_code_bin.py ps5/tools/make_placeholder_art.py
+ps5/tools/gen_ps5_buttons.py ps5/tools/gen_vk_loader.py ps5/tools/make_code_bin.py ps5/tools/make_placeholder_art.py
 ps5/tools/png_to_side_header.py ps5/tools/ps5_package.sh
 store/setup.example.json tools/check_disc.py tools/check_source.py
 """.split())
@@ -24,13 +24,24 @@ store/setup.example.json tools/check_disc.py tools/check_source.py
 PNG_ART = {
     "ps5/assets/icon0.png": (512, 512, 2),
     "ps5/assets/sidebar.png": (512, 320, 6),
-    "ps5/assets/pic0.png": (3840, 2160, 2),
 }
-TITLE_PNG_MAX = 2 * 1024 * 1024  # the 3840x2160 home-screen background PNG
+DDS_ART = ("ps5/assets/pic0.dds",)
+TITLE_W, TITLE_H = 3840, 2160
 
 
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT)
+
+
+def title_dds_header():
+    flags = 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000 | 0x80000
+    header = struct.pack("<4sIIIIIII", b"DDS ", 124, flags, TITLE_H, TITLE_W,
+                         TITLE_W * TITLE_H, 1, 1)
+    header += b"\0" * 44
+    header += struct.pack("<II4sIIIII", 32, 0x4, b"DX10", 0, 0, 0, 0, 0)
+    header += struct.pack("<IIIII", 0x1000, 0, 0, 0, 0)
+    header += struct.pack("<IIIII", 98, 3, 0, 1, 1)
+    return header
 
 
 def check():
@@ -48,11 +59,18 @@ def check():
                 raise ValueError(f"Unexpected mode for art: {name}")
             blob = git("cat-file", "blob", oid)
             width, height, color_type = PNG_ART[name]
-            max_size = TITLE_PNG_MAX if name == "ps5/assets/pic0.png" else 128 * 1024
-            if len(blob) > max_size or blob[:8] != b"\x89PNG\r\n\x1a\n" \
+            if len(blob) > 128 * 1024 or blob[:8] != b"\x89PNG\r\n\x1a\n" \
                     or struct.unpack(">II", blob[16:24]) != (width, height) \
                     or blob[24:26] != bytes((8, color_type)):
                 raise ValueError(f"Unexpected placeholder PNG: {name}")
+            seen.add(name)
+            continue
+        if name in DDS_ART:
+            if mode != b"100644":
+                raise ValueError(f"Unexpected mode for art: {name}")
+            blob = git("cat-file", "blob", oid)
+            if len(blob) != 148 + TITLE_W * TITLE_H or blob[:148] != title_dds_header():
+                raise ValueError(f"Unexpected PS5 title DDS: {name}")
             seen.add(name)
             continue
         if int(git("cat-file", "-s", oid)) > 128 * 1024:

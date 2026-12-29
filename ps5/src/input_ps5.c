@@ -157,23 +157,24 @@ static void map_pad(const PadData *d, XBOX_INPUT_STATE *pState)
     if (b & PAD_TOUCHPAD)  w |= XBOX_GAMEPAD_BACK;
     if (b & PAD_L3)        w |= XBOX_GAMEPAD_LEFT_THUMB;
     if (b & PAD_R3)        w |= XBOX_GAMEPAD_RIGHT_THUMB;
+    /* PS2-style layout (matches SSX 3 on PlayStation 2): Cross = jump,
+     * Square = boost + tweak, Circle = handplant, Triangle = cancel/tweak,
+     * and the grabs/pushes on the shoulder/trigger buttons. */
     if (b & PAD_CROSS)     w |= XBOX_GAMEPAD_A;
-    if (b & PAD_CIRCLE)    w |= XBOX_GAMEPAD_B;
-    if (b & PAD_SQUARE)    w |= XBOX_GAMEPAD_X;
+    if (b & PAD_SQUARE)    w |= XBOX_GAMEPAD_B | XBOX_GAMEPAD_X;
+    if (b & PAD_CIRCLE)    w |= XBOX_GAMEPAD_LEFT_SHOULDER | XBOX_GAMEPAD_RIGHT_SHOULDER;
     if (b & PAD_TRIANGLE)  w |= XBOX_GAMEPAD_Y;
-    if (b & PAD_L1)        w |= XBOX_GAMEPAD_LEFT_SHOULDER;
-    if (b & PAD_R1)        w |= XBOX_GAMEPAD_RIGHT_SHOULDER;
 
     memset(pState, 0, sizeof *pState);
     pState->Gamepad.wButtons = w;
     pState->Gamepad.bAnalogButtons[XBOX_BUTTON_A]        = (b & PAD_CROSS)    ? 255 : 0;
-    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_B]        = (b & PAD_CIRCLE)   ? 255 : 0;
+    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_B]        = (b & PAD_SQUARE)   ? 255 : 0;
     pState->Gamepad.bAnalogButtons[XBOX_BUTTON_X]        = (b & PAD_SQUARE)   ? 255 : 0;
     pState->Gamepad.bAnalogButtons[XBOX_BUTTON_Y]        = (b & PAD_TRIANGLE) ? 255 : 0;
-    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_BLACK]    = (b & PAD_L1) ? 255 : 0;
-    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_WHITE]    = (b & PAD_R1) ? 255 : 0;
-    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_LTRIGGER] = d->l2;
-    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_RTRIGGER] = d->r2;
+    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_BLACK]    = (b & PAD_CIRCLE) ? 255 : 0;
+    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_WHITE]    = (b & PAD_CIRCLE) ? 255 : 0;
+    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_LTRIGGER] = (b & PAD_L1) ? 255 : d->l2;
+    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_RTRIGGER] = (b & PAD_R1) ? 255 : d->r2;
     pState->Gamepad.sThumbLX = axis(d->lx);
     pState->Gamepad.sThumbLY = (short)-axis(d->ly);   /* up is negative, like XInput */
     pState->Gamepad.sThumbRX = axis(d->rx);
@@ -273,8 +274,8 @@ unsigned xbox_InputHostButtons(void)
         if (b & PAD_OPTIONS)  w |= XBOX_GAMEPAD_START;
         if (b & PAD_TOUCHPAD) w |= XBOX_GAMEPAD_BACK;
         if (b & PAD_CROSS)    w |= XBOX_GAMEPAD_A;
-        if (b & PAD_CIRCLE)   w |= XBOX_GAMEPAD_B;
-        if (b & PAD_SQUARE)   w |= XBOX_GAMEPAD_X;
+        if (b & PAD_SQUARE)   w |= XBOX_GAMEPAD_B | XBOX_GAMEPAD_X;
+        if (b & PAD_CIRCLE)   w |= XBOX_GAMEPAD_LEFT_SHOULDER | XBOX_GAMEPAD_RIGHT_SHOULDER;
         if (b & PAD_TRIANGLE) w |= XBOX_GAMEPAD_Y;
     }
     return w;

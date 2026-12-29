@@ -16,7 +16,7 @@
 
 /* How the app sees its own folder, and where it is installed. */
 #define SSX3_PS5_ROOT     "/app0"
-#define SSX3_PS5_ROOT_ALT "/data/homebrew/PPSA92049"
+#define SSX3_PS5_ROOT_ALT "/data/homebrew/PPSA92048"
 
 static char s_root[256];
 
