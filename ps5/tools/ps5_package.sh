@@ -125,6 +125,7 @@ for asset in icon0.png pic0.dds; do
     [[ -f $src ]] || src="$port/ps5/assets/$asset"
     [[ -f $src ]] && cp "$src" "$app/sce_sys/$asset"
 done
+[[ -d "$port/ps5/assets/hd-textures" ]] && cp -r "$port/ps5/assets/hd-textures" "$app/hd-textures"
 mkdir -p "$app/GameData"
 cat > "$app/GameData/PUT GAME FILES HERE.txt" <<'EOF'
 Place your own extracted European original Xbox SSX 3 disc here:
