@@ -128,10 +128,11 @@ done
 [[ -d "$port/ps5/assets/hd-textures" ]] && cp -r "$port/ps5/assets/hd-textures" "$app/hd-textures"
 mkdir -p "$app/GameData"
 cat > "$app/GameData/PUT GAME FILES HERE.txt" <<'EOF'
-Place your own extracted European original Xbox SSX 3 disc here:
+For first-run setup, put your European original Xbox SSX 3 ISO in
+/data/SSX3/ or at the root of a USB drive and launch SSX 3.
+Alternatively, place the extracted files here:
   default.xbe
   data/
-No game files are included in this package.
 EOF
 "$tool" self --inspect --file "$app/eboot.bin" | tail -3
 echo "==> $app ($(stat -c %s "$app/eboot.bin") bytes)"

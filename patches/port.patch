@@ -32,7 +32,7 @@ index 91b37ec..14a0007 100644
  )
 +if(PS5)
 +    set_property(SOURCE src/ssx3_overrides.c APPEND PROPERTY COMPILE_DEFINITIONS SSX3_DS_PS5)
-+    list(APPEND GAME_SOURCES ps5/src/dualsense_ps5.c ps5/src/ps5_setup.c ps5/src/ps5_libc_compat.c)
++    list(APPEND GAME_SOURCES ps5/src/dualsense_ps5.c ps5/src/ps5_setup.c ps5/src/ps5_libc_compat.c ps5/src/disc_install.c ps5/src/disc_menu.c)
 +endif()
  
  # The recomp pipeline also generates a dispatch header and function declarations.
@@ -117,7 +117,16 @@ index 36a2849..c1ca5ae 100644
      _exit(128 + sig);
  }
  
-@@ -1918,6 +1925,10 @@ int main(int argc, char **argv)
+@@ -1501,4 +1508,8 @@
+     /* Step 1: Load XBE */
+     {
++#ifdef __FreeBSD__
++        extern int ps5_disc_setup(void);
++        if (!ps5_disc_setup()) return 1;
++#endif
+         char tried[2200], msg[2600];
+         if (!find_game_dir(tried, sizeof tried)) {
+@@ -1918,6 +1929,10 @@ int main(int argc, char **argv)
  #if defined(__EMSCRIPTEN__)
      web_setup();
  #endif
@@ -1205,3 +1214,23 @@ index bff1f46..b8a5298 100644
      return 1;
  }
  
+@@ -3445,7 +3494,18 @@
++#ifdef __FreeBSD__
++VkrContext *ps5_setup_context(void)
++{
++    if (!s_vk) s_vk = vkr_create();
++    return s_vk;
++}
++#endif
+ int vkr_backend_install(void)
+ {
+     pthread_t th;
+-    s_vk = vkr_create();
++    if (!s_vk) s_vk = vkr_create();
+     if (!s_vk)
+         return 0;
++#ifdef __FreeBSD__
++    extern void ps5_start_game_monitors(void);
++    ps5_start_game_monitors();
++#endif
+     if (pthread_create(&th, NULL, flip_thread, NULL) != 0)

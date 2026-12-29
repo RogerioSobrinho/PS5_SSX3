@@ -193,6 +193,13 @@ static void redirect_logs(void)
         setvbuf(stderr, NULL, _IOFBF, 1 << 16);
     if (pthread_create(&th, NULL, log_flush_thread, NULL) == 0)
         pthread_detach(th);
+}
+
+/* Both workers inspect guest addresses. Setup can stay open indefinitely
+ * before the guest memory map exists. */
+void ps5_start_game_monitors(void)
+{
+    pthread_t th;
     if (pthread_create(&th, NULL, load_watchdog_thread, NULL) == 0)
         pthread_detach(th);
     if (pthread_create(&th, NULL, pipeline_cache_thread, NULL) == 0)

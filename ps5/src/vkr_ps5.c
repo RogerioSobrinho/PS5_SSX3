@@ -334,6 +334,14 @@ static int recreate_swapchain(void)
 
 extern float ssx3_PerfLastFps(void);
 
+int ps5_setup_extent(VkrContext *c, uint32_t *w, uint32_t *h)
+{
+    if (!c || !ensure_display(c)) return 0;
+    *w = s_ext.width;
+    *h = s_ext.height;
+    return 1;
+}
+
 /* 5x7 font for the overlay. Bit 4 (0x10) is the leftmost column. */
 static const char FONT_CHARS[] = "0123456789 FPS.ms";
 static const uint8_t FONT_GLYPHS[][7] = {

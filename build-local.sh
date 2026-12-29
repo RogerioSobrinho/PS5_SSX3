@@ -38,6 +38,7 @@ git -C "$TK" apply "$game/patches/xboxrecomp-local.patch"
 git -C "$TK" apply "$root/patches/toolkit.patch"
 git -C "$game" apply "$root/patches/port.patch"
 cp -R "$root/ps5" "$game/"
+python3 "$root/tools/check_disc.py" "$disc" --manifest "$game/ps5/src/pal_files.inc"
 mv "$game/ps5/src/vkr_ps5.c" "$game/src/vk/"
 # Menu side-bar art: prefer ps5/assets/sce_sys/ when present, else the placeholder.
 side="$root/ps5/assets/sidebar.png"

@@ -48,8 +48,8 @@ locally built executable is private; see [Build](#build).
 Official release packages are attached to
 [GitHub Releases](https://github.com/RogerioSobrinho/PS5_SSX3/releases). The
 latest release is `PPSA92048.zip`; it contains the `PPSA92048`
-folder with the port, original placeholder art, licence files and no game
-files. You can also build that folder yourself from source; see
+folder with the port and licence files. You supply the original disc.
+You can also build that folder yourself from source; see
 [Build](#build).
 
 **What the console needs**
@@ -58,10 +58,28 @@ files. You can also build that folder yourself from source; see
 - A way to copy files to the console, such as an FTP server.
 - A launcher that starts app folders under `/data/homebrew/`, or an equivalent
   way to install a homebrew app folder.
-- Your own extracted European SSX 3 disc for the **original Xbox**. Other
+- Your own European SSX 3 disc for the **original Xbox**. Other
   platforms, NTSC-U and modified executables are unsupported.
 
-**Layout**
+**First-run installer (v0.2.1 test builds)**
+
+1. Leave at least 3 GB free for extraction in addition to the image. Place
+   your `.iso` or `.xiso.iso` in `/data/SSX3/` or at the root of a USB drive.
+   Use exFAT for a full disc image larger than 4 GB. USB access depends on
+   the console environment. The installer also checks `/data/`, `/data/iso/`
+   and the `ISO/` folder on each USB drive.
+2. Launch SSX 3. If the game files are missing or incomplete, use Up/Down
+   to select the image, Cross to install or Triangle to rescan. Circle
+   cancels the copy. Keep the drive connected until the game starts.
+3. The installer checks file sizes and CRC-32 as it copies. It preserves an
+   existing incomplete `GameData/` as `GameData.previous-N/`. After a power
+   loss, a `GameData.install-N/` folder may remain. Check its contents
+   before removing it to reclaim space. Your ISO is left untouched.
+
+The installer runs inside the app independently of RecompStore's Easy Setup.
+Version 0.2.0 needs the manual layout below.
+
+**Manual layout**
 
 Copy the app folder to `/data/homebrew/PPSA92048/` so that it looks like this:
 
@@ -94,18 +112,13 @@ placeholder side-bar art embedded at build time, not game artwork. If using
 ShadowMountPlus and the title does not appear on the home screen, check
 `/data/shadowmount/debug.log`.
 
-This build expects the extracted disc layout under `GameData/`; it does not
-read an ISO image directly and does not prompt for one. A RecompStore listing
-(and store-assisted disc-image extraction like Def Jam's) has not been
-submitted or tested yet.
-
 **First start**
 
 The game reads `GameData/default.xbe` and `GameData/data/`. It does not convert
 or rebuild itself on the console. Session logs go to
 `/data/SSX3/logs/ssx3.log` and `/data/SSX3/logs/ssx3.log.err`; the previous
-session is kept with a `.prev` suffix. If `default.xbe` is missing, the log
-reports the paths it tried and the title exits.
+session is kept with a `.prev` suffix. Look for `[Setup]` entries if the
+installer cannot find or copy your image.
 
 `code.bin` must sit next to `eboot.bin`: the MMIO decoder reads instructions
 from it because app code is execute-only on the PS5. A missing `code.bin` is
@@ -278,13 +291,12 @@ workflow also applies the patches against the pinned upstream revisions.
 - Only the European original Xbox release is supported. `tools/check_disc.py`
   verifies the SHA-256 of `default.xbe` and CRC-32 and size for four key files;
   it does not prove every remaining disc file is intact.
-- The public test build and the final release installed and ran on a jailbroken
-  PS5. Its title ID `PPSA92048` is used by the public repository, which ships
-  original placeholder art.
-- There is no RecompStore listing yet. Selecting a disc in a store or setup
-  helper is not available for this title yet; the store cannot compile this
-  port on the console. The `store/setup.example.json` fragment is integration
-  reference only and has not been tested with the store.
+- The first-run installer checks all 121 files during extraction. Subsequent
+  launches check names and sizes only. A same-size damaged file requires a
+  fresh install. Back up and move the affected `GameData/` before retrying.
+- [RecompStore](https://recompstore.com/game/PPSA92048) manages its own
+  catalog. `store/setup.example.json` describes the proposed store-side
+  extraction settings. Console testing of the in-app installer is pending.
 - Advanced haptic and trigger behaviour is still being validated on hardware.
   Some material names outside the snow surface groups remain unconfirmed.
 - Session logs may contain local paths and are meant for troubleshooting. Do

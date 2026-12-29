@@ -33,12 +33,33 @@ def check(root):
             raise ValueError(f"Disc revision or checksum mismatch: {name}.")
 
 
+def manifest(root, output):
+    """Generate private integrity metadata for the first-run installer."""
+    files = [root / "default.xbe"] + sorted(p for p in (root / "data").rglob("*") if p.is_file())
+    rows = []
+    for path in files:
+        if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+            raise ValueError("Unexpected link in the disc folder.")
+        crc = 0
+        with path.open("rb") as stream:
+            while chunk := stream.read(1048576):
+                crc = zlib.crc32(chunk, crc)
+        rows.append('{"%s", %du, 0x%08xu},\n' % (path.relative_to(root), path.stat().st_size, crc))
+    data = "".join(rows).encode()
+    if hashlib.sha256(data).hexdigest() != "b22ae1d2c9cd561cc9c349aa63f43a59111b22045366db3813be8751140a18e8":
+        raise ValueError("Use an unmodified PAL dump with the original file names and case.")
+    output.write_bytes(data)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--manifest", type=Path)
     args = parser.parse_args()
     try:
         check(args.folder)
+        if args.manifest:
+            manifest(args.folder, args.manifest)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     print("PAL executable and all four setup checksums match.")

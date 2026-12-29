@@ -143,6 +143,15 @@ void xbox_InputInit(void)
     }
 }
 
+uint32_t ps5_setup_buttons(void)
+{
+    PadData data;
+    for (int i = 0; i < XBOX_MAX_CONTROLLERS; ++i)
+        if (s_pads[i].handle >= 0 && !scePadReadState(s_pads[i].handle, &data) && data.buttons)
+            return data.buttons;
+    return 0;
+}
+
 /* Fill the XBOX_INPUT_STATE from one DualSense's ScePadData. */
 static void map_pad(const PadData *d, XBOX_INPUT_STATE *pState)
 {

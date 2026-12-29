@@ -31,6 +31,21 @@ The script uses `git archive` to read SSX3-recomp `78dcadfff0415e29c639bfedc5b67
 
 ## Private deployment
 
+The build generates `ps5/src/pal_files.inc` in the private work directory.
+All 121 file names, sizes and CRC-32 values must match the reference PAL
+dump. Preserve filename case when extracting your image. To run the installer
+test on Linux, use the following from the private `port/` directory with
+at least 3 GB free:
+
+```bash
+scratch=$(mktemp -d)
+kernel=../xboxrecomp/src/kernel
+cc -O2 -I"$kernel" ps5/tests/disc_test.c ps5/src/disc_install.c "$kernel/xiso.c" -o "$scratch/check"
+"$scratch/check" "$HOME/discs/SSX3.iso" "$scratch/GameData" /dev/null
+```
+
+The test leaves your extracted files in the scratch directory for comparison.
+
 The expected output is `port/build/ps5/ps5-app/PPSA92048/` under the work directory. `PPSA92048` is the title identifier used by this port. Check for an existing installation before copying anything. The output includes original placeholder `sce_sys/icon0.png` and `pic0.dds`, and has no game dump. The build converts the menu side-bar PNG into the private `src/vk/icon_side.h`; no generated header is kept in the repository. A launcher may require your own compatible artwork.
 
 `ps5/assets/` holds the original game-free placeholder artwork: `icon0.png`
