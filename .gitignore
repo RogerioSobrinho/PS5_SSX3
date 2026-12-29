@@ -11,6 +11,7 @@
 !/licenses/*.txt
 !/examples/*.ini
 !/patches/*.patch
+!/ps5/assets/*
 !/ps5/cmake/*.cmake
 !/ps5/include/*.h
 !/ps5/src/*.c

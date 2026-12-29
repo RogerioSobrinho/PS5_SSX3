@@ -11,6 +11,7 @@ under their own licence where one applies.
 | Path | Licence | Text or notice |
 | --- | --- | --- |
 | `ps5/src/`, `ps5/include/`, `ps5/cmake/`, `ps5/tools/`, `ps5/tests/` | GPL-3.0 as part of this repository; portions adapted from Def Jam's PS5 platform and tools retain MIT | [`LICENSE`](LICENSE), [`licenses/DefJam-MIT.txt`](licenses/DefJam-MIT.txt) |
+| `ps5/assets/` | Original game-free placeholder art made for this port, GPL-3.0 as part of this repository | [`LICENSE`](LICENSE) |
 | `build-local.sh`, `tools/`, `examples/`, `store/`, `.github/workflows/source.yml` | GPL-3.0 as part of this repository | [`LICENSE`](LICENSE) |
 | `patches/port.patch` | GPL-3.0 as part of this repository; it patches SSX3-recomp, which is GPL-2.0-or-later | [`LICENSE`](LICENSE) |
 | `patches/toolkit.patch` | MIT and LGPL-2.1-or-later, as xboxrecomp, so the fixes can go upstream | [`licenses/xboxrecomp-MIT.txt`](licenses/xboxrecomp-MIT.txt), [`licenses/xboxrecomp-NOTICE.txt`](licenses/xboxrecomp-NOTICE.txt), [`licenses/LGPL-2.1.txt`](licenses/LGPL-2.1.txt) |
@@ -41,6 +42,11 @@ terms.
 The HD texture pack used for private visual testing is Bl4ckH4nd's work and is
 not covered by the GPL. No pack, texture or game asset is included here; see
 [`CREDITS.md`](CREDITS.md).
+
+The placeholder home-screen icon, backgrounds and menu side-bar art in
+`ps5/assets/` were drawn from scratch for this port and contain no game
+artwork, logos or extracted textures. They are part of the repository's
+GPL-3.0 source.
 
 ## A built title
 

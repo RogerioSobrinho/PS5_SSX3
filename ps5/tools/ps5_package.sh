@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # [ps5 port] Link the PS5 build of SSX 3 and package it as a PS5 homebrew app
-# folder (eboot.bin, sce_module/libc.prx, sce_sys/param.json).
+# folder (eboot.bin, sce_module/libc.prx, sce_sys/param.json, original
+# placeholder art).
 #
 #   ps5/tools/ps5_package.sh <cmake build dir> <ps5-plume-triangle checkout>
 #
@@ -116,6 +117,20 @@ cat > "$app/sce_sys/param.json" <<EOF
   "versionFileUri": ""
 }
 EOF
+# Home-screen art: prefer ps5/assets/sce_sys/ when present, else the placeholder.
+art="$port/ps5/assets"
+[[ -d "$port/ps5/assets/sce_sys" ]] && art="$port/ps5/assets/sce_sys"
+for asset in icon0.png pic0.png; do
+    src="$art/$asset"
+    [[ -f $src ]] || src="$port/ps5/assets/$asset"
+    [[ -f $src ]] && cp "$src" "$app/sce_sys/$asset"
+done
 mkdir -p "$app/GameData"
+cat > "$app/GameData/PUT GAME FILES HERE.txt" <<'EOF'
+Place your own extracted European original Xbox SSX 3 disc here:
+  default.xbe
+  data/
+No game files are included in this package.
+EOF
 "$tool" self --inspect --file "$app/eboot.bin" | tail -3
 echo "==> $app ($(stat -c %s "$app/eboot.bin") bytes)"

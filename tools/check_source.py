@@ -1,6 +1,7 @@
 """Review the Git index before publication. Run in the public source checkout."""
 from pathlib import Path
 import re
+import struct
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -10,13 +11,22 @@ examples/dualsense.ini examples/ps5.ini
 licenses/DefJam-MIT.txt licenses/LGPL-2.1.txt
 licenses/xboxrecomp-MIT.txt licenses/xboxrecomp-NOTICE.txt
 patches/port.patch patches/toolkit.patch
+ps5/assets/icon0.png ps5/assets/pic0.png ps5/assets/sidebar.png
 ps5/cmake/ps5-toolchain.cmake ps5/cmake/ps5.cmake ps5/include/ps5_quiet_fflush.h
 ps5/src/apu_ps5.c ps5/src/ds_pcm.h ps5/src/ds_trigger.h ps5/src/dualsense_ps5.c
 ps5/src/fb_present_ps5.c ps5/src/input_ps5.c ps5/src/ps5_libc_compat.c
 ps5/src/ps5_setup.c ps5/src/vkr_ps5.c ps5/tests/dualsense_test.c ps5/tests/pcm_test.h
-ps5/tools/gen_vk_loader.py ps5/tools/make_code_bin.py ps5/tools/ps5_package.sh
+ps5/tools/gen_vk_loader.py ps5/tools/make_code_bin.py ps5/tools/make_placeholder_art.py
+ps5/tools/png_to_side_header.py ps5/tools/ps5_package.sh
 store/setup.example.json tools/check_disc.py tools/check_source.py
 """.split())
+
+PNG_ART = {
+    "ps5/assets/icon0.png": (512, 512, 2),
+    "ps5/assets/sidebar.png": (512, 320, 6),
+    "ps5/assets/pic0.png": (3840, 2160, 2),
+}
+TITLE_PNG_MAX = 2 * 1024 * 1024  # the 3840x2160 home-screen background PNG
 
 
 def git(*args):
@@ -33,6 +43,18 @@ def check():
         name = raw.decode("utf-8")
         if name not in FILES or mode not in (b"100644", b"100755") or stage != b"0":
             raise ValueError(f"Unreviewed path, mode or stage: {name}")
+        if name in PNG_ART:
+            if mode != b"100644":
+                raise ValueError(f"Unexpected mode for art: {name}")
+            blob = git("cat-file", "blob", oid)
+            width, height, color_type = PNG_ART[name]
+            max_size = TITLE_PNG_MAX if name == "ps5/assets/pic0.png" else 128 * 1024
+            if len(blob) > max_size or blob[:8] != b"\x89PNG\r\n\x1a\n" \
+                    or struct.unpack(">II", blob[16:24]) != (width, height) \
+                    or blob[24:26] != bytes((8, color_type)):
+                raise ValueError(f"Unexpected placeholder PNG: {name}")
+            seen.add(name)
+            continue
         if int(git("cat-file", "-s", oid)) > 128 * 1024:
             raise ValueError(f"Unexpected file size: {name}")
         text = git("cat-file", "blob", oid).decode("utf-8")

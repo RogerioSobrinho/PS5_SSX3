@@ -442,7 +442,7 @@ index dd7b3ca..a10808c 100644
  target_include_directories(vkr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${VKR_GEN}")
  target_link_libraries(vkr PUBLIC Vulkan::Vulkan)
 diff --git a/src/vk/vkr.c b/src/vk/vkr.c
-index 799f05e..d9ae837 100644
+index 799f05e..97c6beb 100644
 --- a/src/vk/vkr.c
 +++ b/src/vk/vkr.c
 @@ -6,6 +6,7 @@
@@ -453,7 +453,15 @@ index 799f05e..d9ae837 100644
  #include <vulkan/vulkan.h>
  
  #include "xbox_vert_spv.h"
-@@ -99,6 +100,9 @@ typedef struct {
+@@ -18,6 +19,7 @@
+ #include "crt_frag_spv.h"
+ #include "scene_frag_spv.h"
+ #include "scene_frag_ms_spv.h"
++#include "icon_side.h"   /* menu side bars (placeholder art) */
+ #ifdef _WIN32
+ #include <windows.h>
+ #include <vulkan/vulkan_win32.h>
+@@ -99,6 +101,9 @@ typedef struct {
      uint8_t *rbh_map;
      int rbh_noncoherent;
      uint32_t rbh_w, rbh_h;          /* its size, taken at submit */
@@ -463,7 +471,7 @@ index 799f05e..d9ae837 100644
      int busy;                       /* submitted, read-back not released yet */
      /* RECOMP_VKR_GPUPROF: a timestamp after every draw of the frame */
      VkQueryPool qp;
-@@ -180,6 +184,8 @@ struct VkrContext {
+@@ -180,6 +185,8 @@ struct VkrContext {
      VkInstance inst;
      VkPhysicalDevice phys;
      VkDevice dev;
@@ -472,7 +480,15 @@ index 799f05e..d9ae837 100644
      VkQueue queue;
      uint32_t qfam;
      VkCommandPool pool;
-@@ -359,6 +365,189 @@ static VkImageAspectFlags ds_aspect(const VkrContext *c)
+@@ -298,6 +305,7 @@ struct VkrContext {
+         VkRect2D sc; uint32_t gsc[4]; int color_valid; VkSampleCountFlagBits samples;
+     } main;
+     VkImage resolved;
++    VkImage icon_img; VkDeviceMemory icon_mem; VkImageView icon_view;   /* menu side bars */
+     VkDeviceMemory resolved_mem;
+     VkImageView resolved_view;
+     VkFormat depth_fmt;             /* D32_SFLOAT_S8_UINT (or D24S8; D32 = no stencil) */
+@@ -359,6 +367,189 @@ static VkImageAspectFlags ds_aspect(const VkrContext *c)
      return VK_IMAGE_ASPECT_DEPTH_BIT | (c->has_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
  }
  
@@ -662,7 +678,7 @@ index 799f05e..d9ae837 100644
  static void use_frame(VkrContext *c, int i)
  {
      c->cur = i;
-@@ -542,10 +731,12 @@ static int make_image_ms(VkrContext *c, VkFormat fmt, VkImageUsageFlags usage,
+@@ -542,10 +733,12 @@ static int make_image_ms(VkrContext *c, VkFormat fmt, VkImageUsageFlags usage,
      CK(vkCreateImage(c->dev, &ii, NULL, img));
      if (alloc_image(c, *img, mem) != VK_SUCCESS) return 0;
      CK(vkBindImageMemory(c->dev, *img, *mem, 0));
@@ -679,7 +695,7 @@ index 799f05e..d9ae837 100644
      return 1;
  }
  
-@@ -772,7 +963,7 @@ static int make_crt(VkrContext *c)
+@@ -772,7 +965,7 @@ static int make_crt(VkrContext *c)
      pi.pVertexInputState = &vin; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
      pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
      pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->crt_layout;
@@ -688,7 +704,7 @@ index 799f05e..d9ae837 100644
      fprintf(stderr, "[VKR] CRT on: curv %.2f scan %.2f mask %.2f vig %.2f ab %.2f glow %.2f "
              "bright %.2f mpitch %.1f (0 = auto) flicker %.3f noise %.2f\n",
              c->crt_p[0], c->crt_p[1], c->crt_p[2], c->crt_p[3], c->crt_p[4],
-@@ -883,7 +1074,7 @@ static int make_scene(VkrContext *c)
+@@ -883,7 +1076,7 @@ static int make_scene(VkrContext *c)
      pi.pVertexInputState = &vin; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
      pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
      pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->sc_layout;
@@ -697,7 +713,7 @@ index 799f05e..d9ae837 100644
      vkDestroyShaderModule(c->dev, vs, NULL);
      fprintf(stderr, "[VKR] scene pass on: mblur %.2f (near %.0f, mindist %.0f, edge %.2f, cap %.0f,"
              " speed %.3f from %.0f to %.0f, reach %.0f)\n", c->sc_p[0], c->sc_p[1], c->sc_p[2], c->sc_p[3],
-@@ -1033,7 +1224,7 @@ static VkPipeline create_pipeline(VkrContext *c, const uint32_t *key)
+@@ -1033,7 +1226,7 @@ static VkPipeline create_pipeline(VkrContext *c, const uint32_t *key)
      pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->layout;
      {
          double t0 = vkr_now_ms();
@@ -706,7 +722,7 @@ index 799f05e..d9ae837 100644
              fprintf(stderr, "[VKR] pipeline creation failed\n");
              return VK_NULL_HANDLE;
          }
-@@ -1347,6 +1538,16 @@ static VkSampler get_sampler(VkrContext *c, uint32_t au, uint32_t av, int linear
+@@ -1347,6 +1540,65 @@ static VkSampler get_sampler(VkrContext *c, uint32_t au, uint32_t av, int linear
  
  extern VkPhysicalDevice vkr_pick_device(VkInstance inst, int say);     /* vkr_probe.c */
  
@@ -720,10 +736,59 @@ index 799f05e..d9ae837 100644
 +uint32_t vkr_qfam(const VkrContext *c) { return c->qfam; }
 +#endif
 +
++/* Menu side bars: the port's placeholder art, uploaded once and blitted into
++ * the pillarbox bars at the flip instead of pure black. */
++static int icon_init(VkrContext *c)
++{
++    VkBuffer buf; VkDeviceMemory bmem; void *map;
++    VkBufferImageCopy rc = {0};
++    VkImageMemoryBarrier2 b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
++    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
++    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
++    VkCommandBufferBeginInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
++
++    if (!make_buffer(c, sizeof ssx3_icon_rgba, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
++                     &buf, &bmem, &map))
++        return 0;
++    memcpy(map, ssx3_icon_rgba, sizeof ssx3_icon_rgba);
++    if (!make_image(c, VK_FORMAT_B8G8R8A8_UNORM,
++                    VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
++                    VK_IMAGE_ASPECT_COLOR_BIT, &c->icon_img, &c->icon_mem, &c->icon_view,
++                    SSX3_ICON_W, SSX3_ICON_H)) {
++        vkDestroyBuffer(c->dev, buf, NULL); vkFreeMemory(c->dev, bmem, NULL);
++        return 0;
++    }
++    CK(vkResetCommandBuffer(c->cmd, 0));
++    CK(vkBeginCommandBuffer(c->cmd, &cbi));
++    b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++    b.subresourceRange.levelCount = 1; b.subresourceRange.layerCount = 1;
++    b.image = c->icon_img;
++    b.srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT; b.srcAccessMask = 0;
++    b.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT; b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
++    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
++    di.imageMemoryBarrierCount = 1; di.pImageMemoryBarriers = &b;
++    vkCmdPipelineBarrier2(c->cmd, &di);
++    rc.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++    rc.imageSubresource.layerCount = 1;
++    rc.imageExtent.width = SSX3_ICON_W; rc.imageExtent.height = SSX3_ICON_H; rc.imageExtent.depth = 1;
++    vkCmdCopyBufferToImage(c->cmd, buf, c->icon_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rc);
++    b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT; b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
++    b.dstStageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT; b.dstAccessMask = 0;
++    b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++    vkCmdPipelineBarrier2(c->cmd, &di);
++    CK(vkEndCommandBuffer(c->cmd));
++    si.commandBufferCount = 1; si.pCommandBuffers = &c->cmd;
++    CK(vkQueueSubmit(c->queue, 1, &si, c->fence));
++    CK(vkWaitForFences(c->dev, 1, &c->fence, VK_TRUE, UINT64_MAX));
++    vkDestroyBuffer(c->dev, buf, NULL); vkFreeMemory(c->dev, bmem, NULL);
++    fprintf(stderr, "[VKR] menu side art %dx%d loaded\n", SSX3_ICON_W, SSX3_ICON_H);
++    return 1;
++}
++
  VkrContext *vkr_create(void)
  {
      VkrContext *c = (VkrContext *)calloc(1, sizeof *c);
-@@ -1375,6 +1576,14 @@ VkrContext *vkr_create(void)
+@@ -1375,6 +1627,14 @@ VkrContext *vkr_create(void)
      c->cur_off = -1;
      app.pApplicationName = "ssx3"; app.apiVersion = VKR_API_VERSION;
      ii.pApplicationInfo = &app;
@@ -738,7 +803,7 @@ index 799f05e..d9ae837 100644
      if (vkCreateInstance(&ii, NULL, &c->inst) != VK_SUCCESS) goto fail;
      if ((c->phys = vkr_pick_device(c->inst, 1)) == VK_NULL_HANDLE) goto fail;
      {
-@@ -1537,6 +1746,10 @@ VkrContext *vkr_create(void)
+@@ -1537,6 +1797,10 @@ VkrContext *vkr_create(void)
          di.ppEnabledExtensionNames = n ? exts : NULL;
      }
      if (vkCreateDevice(c->phys, &di, NULL, &c->dev) != VK_SUCCESS) goto fail;
@@ -749,7 +814,15 @@ index 799f05e..d9ae837 100644
      vkr_push_desc = (PFN_vkCmdPushDescriptorSet)vkGetDeviceProcAddr(c->dev, "vkCmdPushDescriptorSet");
      if (!vkr_push_desc)
          vkr_push_desc = (PFN_vkCmdPushDescriptorSet)vkGetDeviceProcAddr(c->dev, "vkCmdPushDescriptorSetKHR");
-@@ -1673,8 +1886,12 @@ static void free_target(VkrContext *c)
+@@ -1648,6 +1912,7 @@ VkrContext *vkr_create(void)
+         if (c->scene)
+             fprintf(stderr, "[VKR] rider tags %s\n", c->tags ? "on" : c->dual_src ? "off" : "off (no dualSrcBlend)");
+     }
++    icon_init(c);
+     pipe_start(c);
+     return c;
+ fail:
+@@ -1673,8 +1938,12 @@ static void free_target(VkrContext *c)
          if (fr->rb_mem) vkFreeMemory(c->dev, fr->rb_mem, NULL);
          if (fr->rbh) vkDestroyBuffer(c->dev, fr->rbh, NULL);
          if (fr->rbh_mem) vkFreeMemory(c->dev, fr->rbh_mem, NULL);
@@ -762,7 +835,7 @@ index 799f05e..d9ae837 100644
      }
      free_image(c, &c->down, &c->down_mem, &c->down_view);
      free_image(c, &c->crt_in, &c->crt_in_mem, &c->crt_in_view);
-@@ -1843,6 +2060,11 @@ void vkr_destroy(VkrContext *c)
+@@ -1843,6 +2112,11 @@ void vkr_destroy(VkrContext *c)
      for (int i = VKR_FRAMES; i < VKR_FRAMES + VKR_XFRAMES; i++)
          vkDestroyFence(c->dev, c->fr[i].fence, NULL);
      vkDestroyCommandPool(c->dev, c->pool, NULL);
@@ -774,7 +847,7 @@ index 799f05e..d9ae837 100644
      vkDestroyDevice(c->dev, NULL);
      vkDestroyInstance(c->inst, NULL);
      free(c);
-@@ -1964,10 +2186,21 @@ static int make_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
+@@ -1964,10 +2238,21 @@ static int make_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
              return 0;
          c->fr[f].rb_map = (uint8_t *)map;
          if (c->scale != 1.0f || c->scale_x != 1.0f) {
@@ -800,7 +873,48 @@ index 799f05e..d9ae837 100644
          }
      }
      if (c->scale != 1.0f || c->scale_x != 1.0f)
-@@ -3643,8 +3876,41 @@ static int flip_submit(VkrContext *c)
+@@ -3614,6 +3899,40 @@ static int flip_submit(VkrContext *c)
+                 VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+     }
++    if (is_pillarboxed(c) && c->icon_view) {
++        uint32_t bw = (uint32_t)(((float)c->sw - (float)c->w * c->scale) * 0.5f);
++        if (bw >= 16) {
++            VkImageBlit bl[2];
++            uint32_t iw, ih, margin; int32_t iy; int k;
++            memset(bl, 0, sizeof bl);
++            margin = bw / 6;
++            iw = bw - 2 * margin;
++            if (iw > (uint32_t)SSX3_ICON_W) iw = SSX3_ICON_W;
++            ih = iw * SSX3_ICON_H / SSX3_ICON_W;
++            iy = (int32_t)((c->sh - ih) / 2);
++            barrier(c, frame, VK_IMAGE_ASPECT_COLOR_BIT,
++                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++                    VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
++                    VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
++            for (k = 0; k < 2; k++) {
++                int32_t x0 = k == 0 ? (int32_t)margin : (int32_t)(c->sw - bw + margin);
++                bl[k].srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++                bl[k].srcSubresource.layerCount = 1;
++                bl[k].srcOffsets[0] = (VkOffset3D){0, 0, 0};
++                bl[k].srcOffsets[1] = (VkOffset3D){SSX3_ICON_W, SSX3_ICON_H, 1};
++                bl[k].dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++                bl[k].dstSubresource.layerCount = 1;
++                bl[k].dstOffsets[0] = (VkOffset3D){x0, iy, 0};
++                bl[k].dstOffsets[1] = (VkOffset3D){x0 + (int32_t)iw, iy + (int32_t)ih, 1};
++            }
++            vkCmdBlitImage(c->cmd, c->icon_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                           frame, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 2, bl, VK_FILTER_LINEAR);
++            barrier(c, frame, VK_IMAGE_ASPECT_COLOR_BIT,
++                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                    VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
++                    VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
++        }
++    }
+     cp.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+     cp.imageSubresource.layerCount = 1;
+     cp.imageExtent.depth = 1;
+@@ -3643,8 +3962,41 @@ static int flip_submit(VkrContext *c)
          int sh_ok = shared_copy(c, slot, out);
          if ((!sh_ok && !c->hf_extra) || c->want_full) {
              c->fr[slot].rbh_w = c->sw; c->fr[slot].rbh_h = c->sh;
@@ -844,7 +958,7 @@ index 799f05e..d9ae837 100644
          }
          if (!c->hf_extra) {             /* an image between game frames: the window's only */
          barrier(c, c->down, VK_IMAGE_ASPECT_COLOR_BIT,
-@@ -3792,6 +4058,18 @@ const uint8_t *vkr_frame_pixels_full(VkrContext *c, int slot, uint32_t *w, uint3
+@@ -3792,6 +4144,18 @@ const uint8_t *vkr_frame_pixels_full(VkrContext *c, int slot, uint32_t *w, uint3
      return c->fr[slot].rbh_map;
  }
  

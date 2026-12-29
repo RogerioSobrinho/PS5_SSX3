@@ -39,6 +39,11 @@ git -C "$TK" apply "$root/patches/toolkit.patch"
 git -C "$game" apply "$root/patches/port.patch"
 cp -R "$root/ps5" "$game/"
 mv "$game/ps5/src/vkr_ps5.c" "$game/src/vk/"
+# Menu side-bar art: prefer ps5/assets/sce_sys/ when present, else the placeholder.
+side="$root/ps5/assets/sidebar.png"
+[[ -f "$root/ps5/assets/sce_sys/sidebar.png" ]] && side="$root/ps5/assets/sce_sys/sidebar.png"
+"$PY" "$root/ps5/tools/png_to_side_header.py" "$side" \
+    "$game/src/vk/icon_side.h"
 cd "$game"
 bash scripts/regen.sh
 cmake -S . -B build/ps5 -G Ninja -DCMAKE_BUILD_TYPE=Release \

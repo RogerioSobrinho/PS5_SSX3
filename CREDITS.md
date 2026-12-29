@@ -31,4 +31,4 @@ The following notices and exceptions apply:
 - The toolkit patch follows the [xboxrecomp MIT license](licenses/xboxrecomp-MIT.txt). See its [third-party notices](licenses/xboxrecomp-NOTICE.txt) and [LGPL text](licenses/LGPL-2.1.txt) for components with separate terms.
 - External SDKs, libraries, tools and their outputs remain subject to their own terms. Review those terms before use. No SDK or system module is hosted here.
 
-These licenses do not grant rights to SSX 3, its game code, assets or trademarks. Keep locally generated builds out of public repositories; only official, maintainer-built release packages are published, and they contain no game data files.
+These licenses do not grant rights to SSX 3, its game code, assets or trademarks. Keep locally generated builds out of public repositories; only official, maintainer-built release packages are published, and they contain no game data files. The original placeholder home-screen and menu side-bar art was generated for this port and contains no game artwork.
