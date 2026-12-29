@@ -18,7 +18,12 @@
 
 ## License scope
 
-The SSX 3 port changes are offered under [GPL-2.0-or-later](LICENSE), consistent with SSX3-recomp. The original SSX3-recomp code is copyright Koen Hendriks and Corné Dorrestijn. This repository supplies patches against separately obtained upstream sources.
+See [LICENSING.md](LICENSING.md) for the full licence breakdown. The repository
+as a whole, and any title built from it, is offered under
+[GPL-3.0](LICENSE). SSX3-recomp is GPL-2.0-or-later, which allows use and
+combination under GPL-3.0; its original code is copyright Koen Hendriks and
+Corné Dorrestijn. This repository supplies patches against separately obtained
+upstream sources.
 
 The following notices and exceptions apply:
 
@@ -26,4 +31,4 @@ The following notices and exceptions apply:
 - The toolkit patch follows the [xboxrecomp MIT license](licenses/xboxrecomp-MIT.txt). See its [third-party notices](licenses/xboxrecomp-NOTICE.txt) and [LGPL text](licenses/LGPL-2.1.txt) for components with separate terms.
 - External SDKs, libraries, tools and their outputs remain subject to their own terms. Review those terms before use. No SDK or system module is hosted here.
 
-These licenses do not grant rights to SSX 3, its game code, assets, trademarks or any locally generated game executable. Keep all generated material out of public repositories and releases.
+These licenses do not grant rights to SSX 3, its game code, assets or trademarks. Keep locally generated builds out of public repositories; only official, maintainer-built release packages are published, and they contain no game data files.

@@ -5,7 +5,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = set("""
-.gitignore .github/workflows/source.yml LICENSE README.md BUILD.md CREDITS.md build-local.sh
+.gitignore .github/workflows/source.yml LICENSE README.md BUILD.md CREDITS.md LICENSING.md build-local.sh
 examples/dualsense.ini examples/ps5.ini
 licenses/DefJam-MIT.txt licenses/LGPL-2.1.txt
 licenses/xboxrecomp-MIT.txt licenses/xboxrecomp-NOTICE.txt
