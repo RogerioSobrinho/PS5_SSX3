@@ -1,0 +1,21 @@
+{
+  "setup": {
+    "slots": [
+      {
+        "key": "pal",
+        "label": "SSX 3 (Europe) - original Xbox disc image",
+        "kind": "iso",
+        "to": "GameData",
+        "ready": "default.xbe",
+        "only": ["default.xbe", "data"],
+        "files": [
+          {"path": "default.xbe", "size": 3428352, "crc32": "7f508056"},
+          {"path": "data/config/input.map", "size": 12195, "crc32": "15ab2b00"},
+          {"path": "data/audio/audio.big", "size": 6593592, "crc32": "d32edc9c"},
+          {"path": "data/worlds/bam.big", "size": 103702528, "crc32": "bb6060f2"}
+        ],
+        "wrong": "Choose your own European SSX 3 disc image for the original Xbox. Check the region and dump integrity."
+      }
+    ]
+  }
+}

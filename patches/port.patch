@@ -1,0 +1,1093 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 91b37ec..14a0007 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -65,6 +65,14 @@ set(XBOXRECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../xboxrecomp" CACHE PATH
+ 
+ # Add xboxrecomp as a subdirectory -- this builds all 6 runtime libraries
+ # and provides the 'xboxrecomp' umbrella target to link against.
++if(PS5)
++    # [ps5 port] RADV entry points and the toolkit's PS5 backends, set before
++    # the toolkit is configured (its input/video libraries read these paths).
++    include(${CMAKE_CURRENT_SOURCE_DIR}/ps5/cmake/ps5.cmake)
++    set(SSX3_PS5_INPUT   ${CMAKE_CURRENT_SOURCE_DIR}/ps5/src/input_ps5.c)
++    set(SSX3_PS5_PRESENT ${CMAKE_CURRENT_SOURCE_DIR}/ps5/src/fb_present_ps5.c)
++    set(SSX3_PS5_APU     ${CMAKE_CURRENT_SOURCE_DIR}/ps5/src/apu_ps5.c)
++endif()
+ add_subdirectory(${XBOXRECOMP_DIR} ${CMAKE_BINARY_DIR}/xboxrecomp)
+ 
+ # ── Recompiled game executable ──────────────────────────────────
+@@ -80,7 +88,7 @@ file(GLOB RECOMP_GEN_SOURCES CONFIGURE_DEPENDS "src/recomp/gen/*.c")
+ # Ghidra named one CRT function of the game `isatty`. As a global symbol it
+ # would take the place of the host libc's isatty() for our own code (macOS
+ # binds the executable's definition first), so the lifted copy is renamed.
+-set_source_files_properties(${RECOMP_GEN_SOURCES} PROPERTIES COMPILE_DEFINITIONS "isatty=guest_isatty")
++set_source_files_properties(${RECOMP_GEN_SOURCES} PROPERTIES COMPILE_DEFINITIONS "isatty=guest_isatty;fcloseall=guest_fcloseall")
+ 
+ # Core game sources
+ set(GAME_SOURCES
+@@ -113,6 +121,10 @@ set(GAME_SOURCES
+     # src/asset_loader.c
+     # src/custom_renderer.c
+ )
++if(PS5)
++    set_property(SOURCE src/ssx3_overrides.c APPEND PROPERTY COMPILE_DEFINITIONS SSX3_DS_PS5)
++    list(APPEND GAME_SOURCES ps5/src/dualsense_ps5.c ps5/src/ps5_setup.c ps5/src/ps5_libc_compat.c)
++endif()
+ 
+ # The recomp pipeline also generates a dispatch header and function declarations.
+ # These are included by the generated .c files:
+@@ -231,6 +243,11 @@ elseif(EMSCRIPTEN)
+             ${CMAKE_CURRENT_SOURCE_DIR}/web/gpu.js
+             ${CMAKE_CURRENT_SOURCE_DIR}/web/xbox.wgsl
+             $<TARGET_FILE_DIR:${PROJECT_NAME}>)
++elseif(PS5)
++    # [ps5 port] The SDK's stubs for the DualSense and user service; the maths
++    # and threads are in libc (m and pthread are the "m" target and a no-op).
++    target_link_libraries(${PROJECT_NAME} PRIVATE ScePad SceUserService SceAudioOut ps5platform pthread m)
++    target_compile_options(${PROJECT_NAME} PRIVATE -fno-strict-aliasing -fwrapv -ffp-contract=off)
+ else()
+     target_link_libraries(${PROJECT_NAME} PRIVATE m pthread dl)
+     if(APPLE)
+@@ -295,6 +312,8 @@ if(WIN32)
+     target_link_libraries(ssx3_launcher PRIVATE comctl32 ole32 shell32 xinput winhttp)
+     target_include_directories(ssx3_launcher PRIVATE ${CMAKE_BINARY_DIR})   # build_info.h
+     add_dependencies(ssx3_launcher ssx3_build_info)
++elseif(PS5)
++    # [ps5 port] No launcher window on the console.
+ else()
+     # The same launcher on SDL2 (src/launcher/launcher_sdl.c): text through
+     # SDL2_ttf in the desktop's font (fontconfig). Optional: without them
+@@ -329,21 +348,21 @@ else()
+ endif()
+ 
+ # ctest: the texture dump skips surfaces redrawn every frame (tests/hdtex_dump_test.c).
+-if(UNIX AND SSX3_VULKAN)
++if(UNIX AND SSX3_VULKAN AND NOT PS5)
+     enable_testing()
+     add_executable(hdtex_dump_test tests/hdtex_dump_test.c src/vk/vkr_hdtex.c)
+     add_test(NAME hdtex_dump_test COMMAND hdtex_dump_test)
+ endif()
+ 
+ # ctest: draws are paired with the previous frame's by mesh and place (tests/hf_pair_test.c).
+-if(UNIX AND SSX3_VULKAN)
++if(UNIX AND SSX3_VULKAN AND NOT PS5)
+     add_executable(hf_pair_test tests/hf_pair_test.c src/vk/hf_pair.c)
+     target_link_libraries(hf_pair_test PRIVATE m)
+     add_test(NAME hf_pair_test COMMAND hf_pair_test)
+ endif()
+ 
+ # ctest: unlocks are kept, and a cheat gives none (tests/ach_test.c).
+-if(UNIX AND NOT EMSCRIPTEN)
++if(UNIX AND NOT EMSCRIPTEN AND NOT PS5)
+     add_executable(ach_test tests/ach_test.c src/achievements.c ${CMAKE_BINARY_DIR}/ach_list.h)
+     target_include_directories(ach_test PRIVATE ${CMAKE_BINARY_DIR} src ${XBOXRECOMP_DIR}/src)
+     target_link_libraries(ach_test PRIVATE rl_achievements platform)
+diff --git a/src/main.c b/src/main.c
+index 36a2849..c1ca5ae 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -301,7 +301,7 @@ static int dump_for(int argc, char **argv)
+ }
+ #endif
+ 
+-static void write_crash_dump(EXCEPTION_POINTERS *ep)
++static void write_crash_dump(void *ep)
+ {
+ #ifdef _WIN32
+     static volatile LONG done;
+@@ -450,6 +450,9 @@ static void host_display_size(int *cx, int *cy)
+         extern int xbox_FramebufferDisplaySize(int *w, int *h);     /* fb_present_sdl.c */
+         xbox_FramebufferDisplaySize(cx, cy);
+     }
++#elif defined(__FreeBSD__)
++    extern void ps5_display_size(int *w, int *h);   /* ps5/src/ps5_setup.c */
++    ps5_display_size(cx, cy);
+ #endif
+ }
+ 
+@@ -851,6 +854,10 @@ static void segv_handler(int sig, siginfo_t *si, void *uc_)
+         backtrace_symbols_fd(&bt[i], 1, 2);
+     }
+     session_end();
++    /* The report was fprintf'd into the buffered stream; _exit does not
++     * flush it. The real fflush (the parenthesised call) writes it out so a
++     * hard crash still leaves the log. */
++    (fflush)(stderr);
+     _exit(128 + sig);
+ }
+ 
+@@ -1918,6 +1925,10 @@ int main(int argc, char **argv)
+ #if defined(__EMSCRIPTEN__)
+     web_setup();
+ #endif
++#ifdef __FreeBSD__
++    extern void ps5_setup(void);   /* ps5/src/ps5_setup.c */
++    ps5_setup();
++#endif
+ #ifdef _WIN32
+     return WinMain(GetModuleHandle(NULL), NULL, GetCommandLineA(), SW_SHOW);
+ #elif defined(__APPLE__)
+diff --git a/src/mmio_posix.c b/src/mmio_posix.c
+index 08662f9..afc6377 100644
+--- a/src/mmio_posix.c
++++ b/src/mmio_posix.c
+@@ -127,11 +127,27 @@ int mmio_posix_step(void *uc_, uintptr_t fault, mmio_read_fn rd, mmio_write_fn w
+ 
+ #include <string.h>
+ 
+-/* Register numbers as ModRM/REX encode them, to ucontext gregs slots. */
++/* Register numbers as ModRM/REX encode them, to ucontext gregs slots. On the
++ * PS5 the signal handler's mcontext starts 64 bytes into the ucontext and the
++ * registers sit at the slots the FIFA Street port measured on hardware. */
++#ifdef __PROSPERO__
++typedef uint64_t x64_g;
++#define X64_GREGS(uc) ((uint64_t *)((uint8_t *)(uc) + 64))
++#define X64_EFL(uc)   (((uint64_t *)((uint8_t *)(uc) + 64))[22])
++#define X64_RIP(uc)   (((uint64_t *)((uint8_t *)(uc) + 64))[20])
++static const int x64_greg[16] = {
++    7, 4, 3, 8, 23, 9, 2, 1, 5, 6, 10, 11, 12, 13, 14, 15,
++};
++#else
++typedef greg_t x64_g;
++#define X64_GREGS(uc) ((uc)->uc_mcontext.gregs)
++#define X64_EFL(uc)   ((uc)->uc_mcontext.gregs[REG_EFL])
++#define X64_RIP(uc)   ((uc)->uc_mcontext.gregs[REG_RIP])
+ static const int x64_greg[16] = {
+     REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI,
+     REG_R8,  REG_R9,  REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15,
+ };
++#endif
+ 
+ #define X64_CF 0x0001u
+ #define X64_PF 0x0004u
+@@ -152,7 +168,7 @@ static uint64_t x64_mask(int size)
+ /* Without REX, byte registers 4-7 are AH, CH, DH, BH. */
+ static uint64_t x64_get(const x64_ctx *c, int reg, int size)
+ {
+-    greg_t *g = c->uc->uc_mcontext.gregs;
++    x64_g *g = X64_GREGS(c->uc);
+ 
+     if (size == 1 && !c->rex && reg >= 4 && reg < 8)
+         return ((uint64_t)g[x64_greg[reg - 4]] >> 8) & 0xFF;
+@@ -163,21 +179,21 @@ static uint64_t x64_get(const x64_ctx *c, int reg, int size)
+  * results merge into the register. */
+ static void x64_set(const x64_ctx *c, int reg, int size, uint64_t v)
+ {
+-    greg_t *g = c->uc->uc_mcontext.gregs;
++    x64_g *g = X64_GREGS(c->uc);
+     uint64_t old;
+ 
+     if (size == 1 && !c->rex && reg >= 4 && reg < 8) {
+         old = (uint64_t)g[x64_greg[reg - 4]];
+-        g[x64_greg[reg - 4]] = (greg_t)((old & ~0xFF00ULL) | ((v & 0xFF) << 8));
++        g[x64_greg[reg - 4]] = (x64_g)((old & ~0xFF00ULL) | ((v & 0xFF) << 8));
+         return;
+     }
+     old = (uint64_t)g[x64_greg[reg]];
+     if (size == 4)
+-        g[x64_greg[reg]] = (greg_t)(v & 0xFFFFFFFFULL);
++        g[x64_greg[reg]] = (x64_g)(v & 0xFFFFFFFFULL);
+     else if (size == 8)
+-        g[x64_greg[reg]] = (greg_t)v;
++        g[x64_greg[reg]] = (x64_g)v;
+     else
+-        g[x64_greg[reg]] = (greg_t)((old & ~x64_mask(size)) | (v & x64_mask(size)));
++        g[x64_greg[reg]] = (x64_g)((old & ~x64_mask(size)) | (v & x64_mask(size)));
+ }
+ 
+ static int x64_modrm_len(const uint8_t *p)
+@@ -204,9 +220,9 @@ static int x64_modrm_len(const uint8_t *p)
+  * CF, PF, ZF, SF, OF as the CPU does; returns the result. */
+ static uint64_t x64_alu(const x64_ctx *c, int op, uint64_t a, uint64_t b, int size)
+ {
+-    greg_t *g = c->uc->uc_mcontext.gregs;
++    x64_g *g = X64_GREGS(c->uc);
+     uint64_t m = x64_mask(size), sign = 1ULL << (size * 8 - 1), r;
+-    uint64_t f = (uint64_t)g[REG_EFL] & ~(uint64_t)(X64_CF | X64_PF | X64_ZF | X64_SF | X64_OF);
++    uint64_t f = (uint64_t)X64_EFL(c->uc) & ~(uint64_t)(X64_CF | X64_PF | X64_ZF | X64_SF | X64_OF);
+ 
+     a &= m;
+     b &= m;
+@@ -229,7 +245,7 @@ static uint64_t x64_alu(const x64_ctx *c, int op, uint64_t a, uint64_t b, int si
+     if (!r) f |= X64_ZF;
+     if (r & sign) f |= X64_SF;
+     if (!(__builtin_popcount((unsigned)(r & 0xFF)) & 1)) f |= X64_PF;
+-    g[REG_EFL] = (greg_t)f;
++    X64_EFL(c->uc) = (x64_g)f;
+     return r;
+ }
+ 
+@@ -245,11 +261,59 @@ static uint64_t x64_rd(mmio_read_fn rd, uintptr_t fault, int size)
+     return v;
+ }
+ 
++#ifdef __PROSPERO__
++#include <stdio.h>
++#include <stdlib.h>
++/* code.bin: "DJCB" + the code segment, so the trap can read its own
++ * instructions (the PS5 maps code execute-only). */
++static const uint8_t *g_code;
++static uintptr_t      g_code_lo, g_code_hi;
++
++const uint8_t *mmio_trap_code(uintptr_t pc);
++
++int mmio_trap_load_code(const char *path)
++{
++    struct { char magic[4]; uint32_t pad; uint64_t vaddr, anchor, size; } h;
++    FILE *f = fopen(path, "rb");
++    uint8_t *bytes;
++    intptr_t slide;
++
++    if (!f)
++        return -1;
++    if (fread(&h, sizeof h, 1, f) != 1 || memcmp(h.magic, "DJCB", 4) || !h.size
++            || !(bytes = malloc((size_t)h.size))) {
++        fclose(f);
++        return -1;
++    }
++    if (fread(bytes, 1, (size_t)h.size, f) != (size_t)h.size) {
++        free(bytes); fclose(f);
++        return -1;
++    }
++    fclose(f);
++    slide = (intptr_t)(uintptr_t)&mmio_trap_code - (intptr_t)h.anchor;
++    g_code_lo = (uintptr_t)(h.vaddr + slide);
++    g_code_hi = g_code_lo + (uintptr_t)h.size;
++    __atomic_store_n(&g_code, bytes, __ATOMIC_RELEASE);
++    return 0;
++}
++
++const uint8_t *mmio_trap_code(uintptr_t pc)
++{
++    static const uint8_t none[32];
++    const uint8_t *code = __atomic_load_n(&g_code, __ATOMIC_ACQUIRE);
++    if (code && pc >= g_code_lo && pc + 16 <= g_code_hi)
++        return code + (pc - g_code_lo);
++    return none;
++}
++#else
++const uint8_t *mmio_trap_code(uintptr_t pc) { return (const uint8_t *)pc; }
++#endif
++
+ int mmio_posix_step(void *uc_, uintptr_t fault, mmio_read_fn rd, mmio_write_fn wr,
+                     uint32_t *insn_out)
+ {
+     ucontext_t *uc = (ucontext_t *)uc_;
+-    const uint8_t *ip = (const uint8_t *)uc->uc_mcontext.gregs[REG_RIP];
++    const uint8_t *ip = mmio_trap_code(X64_RIP(uc));
+     x64_ctx c = { uc, 0 };
+     int pfx = 0, has66 = 0, hasF2 = 0, hasF3 = 0;
+     int size, reg, mlen, sub;
+@@ -275,7 +339,7 @@ int mmio_posix_step(void *uc_, uintptr_t fault, mmio_read_fn rd, mmio_write_fn w
+ 
+ #define REGF(m)  ((((m) >> 3) & 7) | ((c.rex & 4) ? 8 : 0))
+ #define MLEN(p)  do { mlen = x64_modrm_len(p); if (!mlen) return 0; } while (0)
+-#define DONE(n)  do { uc->uc_mcontext.gregs[REG_RIP] += pfx + (n); return 1; } while (0)
++#define DONE(n)  do { X64_RIP(uc) += pfx + (n); return 1; } while (0)
+ 
+     if (hasF2 || (hasF3 && op[0] != 0x0F))
+         return 0;                            /* string ops and the like */
+@@ -391,16 +455,16 @@ int mmio_posix_step(void *uc_, uintptr_t fault, mmio_read_fn rd, mmio_write_fn w
+     }
+ 
+     case 0xFE: case 0xFF: {                  /* inc / dec r/m: CF kept */
+-        greg_t cf;
++        x64_g cf;
+         uint64_t r;
+         if (op[0] == 0xFE) size = 1;
+         sub = (op[1] >> 3) & 7;
+         if (sub > 1)
+             return 0;
+         MLEN(op + 1);
+-        cf = uc->uc_mcontext.gregs[REG_EFL] & X64_CF;
++        cf = X64_EFL(uc) & X64_CF;
+         r = x64_alu(&c, sub ? 5 : 0, x64_rd(rd, fault, size), 1, size);
+-        uc->uc_mcontext.gregs[REG_EFL] = (uc->uc_mcontext.gregs[REG_EFL] & ~(greg_t)X64_CF) | cf;
++        X64_EFL(uc) = (X64_EFL(uc) & ~(x64_g)X64_CF) | cf;
+         wr(fault, r, size);
+         DONE(1 + mlen);
+     }
+@@ -418,6 +482,11 @@ int mmio_posix_step(void *uc_, uintptr_t fault, mmio_read_fn rd, mmio_write_fn w
+         }
+         case 0x6E: case 0x7E: case 0xD6: {   /* movd / movq with an xmm register */
+             int x = REGF(op[2]), load, s;
++#ifdef __PROSPERO__
++            /* [ps5 port] The FreeBSD mcontext fpregs layout is not decoded. */
++            (void)x; (void)load; (void)s;
++            return 0;
++#else
+             uint8_t *xmm = (uint8_t *)&uc->uc_mcontext.fpregs->_xmm[x];
+             if (has66 && op[1] == 0x6E)      { load = 1; s = (c.rex & 8) ? 8 : 4; }
+             else if (has66 && op[1] == 0x7E) { load = 0; s = (c.rex & 8) ? 8 : 4; }
+@@ -435,6 +504,7 @@ int mmio_posix_step(void *uc_, uintptr_t fault, mmio_read_fn rd, mmio_write_fn w
+                 wr(fault, v, s);
+             }
+             DONE(2 + mlen);
++#endif
+         }
+         default:
+             return 0;
+diff --git a/src/ssx3_overrides.c b/src/ssx3_overrides.c
+index 601ab8c..d24bb44 100644
+--- a/src/ssx3_overrides.c
++++ b/src/ssx3_overrides.c
+@@ -1015,6 +1015,10 @@ void sub_000CC8F0(void)
+     }
+     sub_000CC8F0_gen();
+     ssx3_CamPostUpdate(self);
++#ifdef SSX3_DS_PS5
++    extern void ssx3_DsTick(void);
++    ssx3_DsTick();
++#endif
+     app = MEM32(VA(0x003A930C));
+     if (app < 0x10000u)
+         return;
+@@ -1679,6 +1683,12 @@ static void event_result_note(void)
+         g_ssx3_events_finished++;
+     g_ssx3_event_result = 1;
+     place = (int)MEM32(VA(0x00369458) + slot * 4);
++#ifdef SSX3_DS_PS5
++    if (kind == 0 && players != 2 && place == 0 && !MEM8(VA(0x003693FC) + slot)) {
++        extern void ssx3_DsWin(void);
++        ssx3_DsWin();
++    }
++#endif
+     score = (int)MEM32(VA(0x00369408) + slot * 4);
+     log_msg(LOG_DEBUG, "PLAY", "event results: kind %d players %d round %d slot %d place %d score %d "
+             "riders %d dnf %d platinum %d", kind, players, round, slot, place, score, n,
+@@ -2503,6 +2513,13 @@ static volatile DWORD    s_block_since; /* when that call began, 0 = none */
+  * entry's slot record (streamer + 0x3EC + slot*24), and D3D's fence wait if
+  * the main thread is in one. States: 0 idle, 1 requested, 2 loading,
+  * 3 unloading, 4 off, 5 ready, 6 ready+in use. */
++/* The streamer's activity count, for the load-stall watchdog: it advances as
++ * the streamer processes requests and is frozen while a load is stalled. */
++long ssx3_StreamProgress(void)
++{
++    return (long)s_strm_n;
++}
++
+ void ssx3_StreamDump(void)
+ {
+     uint32_t S = s_strm_obj, mgr, hdr, ents, n, i, shown = 0;
+diff --git a/src/thread_dump.c b/src/thread_dump.c
+index 991b086..c9546cd 100644
+--- a/src/thread_dump.c
++++ b/src/thread_dump.c
+@@ -35,6 +35,10 @@
+ #include <mach/mach.h>
+ /* Darwin: no gettid/tgkill and no /proc; walk the task's Mach threads. */
+ #define HOST_TID() ((long)pthread_mach_thread_np(pthread_self()))
++#elif defined(__FreeBSD__)
++/* [ps5 port] No gettid/tgkill; the thread dump is a no-op below, so a plain
++ * pointer identity stands in for the thread id. */
++#define HOST_TID() ((long)(uintptr_t)pthread_self())
+ #elif !defined(__EMSCRIPTEN__)
+ #include <sys/syscall.h>
+ #define HOST_TID() ((long)syscall(SYS_gettid))
+@@ -43,8 +47,8 @@
+ #include "recomp/gen/recomp_types.h"
+ extern void print_guest_stack(void);
+ 
+-#if defined(__EMSCRIPTEN__)
+-/* Web: no per-thread signals or native backtraces of other threads. */
++#if defined(__EMSCRIPTEN__) || defined(__FreeBSD__)
++/* Web/PS5: no per-thread signals or native backtraces of other threads. */
+ void ssx3_ThreadDumpStart(void)
+ {
+     if (getenv("RECOMP_THREAD_DUMP_SECS"))
+diff --git a/src/uc_regs.h b/src/uc_regs.h
+index 708cadf..2bee5df 100644
+--- a/src/uc_regs.h
++++ b/src/uc_regs.h
+@@ -31,6 +31,8 @@ static inline uint64_t *uc_xreg(ucontext_t *uc, int r)
+ #elif defined(__x86_64__)
+ #if defined(__APPLE__)
+ #define UC_PC(uc) ((uc)->uc_mcontext->__ss.__rip)
++#elif defined(__FreeBSD__)
++#define UC_PC(uc) ((uc)->uc_mcontext.mc_rip)
+ #else
+ #define UC_PC(uc) ((uc)->uc_mcontext.gregs[REG_RIP])
+ #endif
+diff --git a/src/vk/CMakeLists.txt b/src/vk/CMakeLists.txt
+index dd7b3ca..a10808c 100644
+--- a/src/vk/CMakeLists.txt
++++ b/src/vk/CMakeLists.txt
+@@ -5,8 +5,14 @@ if(NOT PROJECT_NAME)
+     project(vkr C)
+ endif()
+ 
+-find_package(Vulkan REQUIRED)
+-find_program(GLSLC glslc REQUIRED)
++if(PS5)
++    # [ps5 port] ps5/cmake/ps5.cmake provides Vulkan::Vulkan (the generated
++    # RADV entry points); the shaders are still compiled by the host glslc.
++    find_program(GLSLC glslc REQUIRED)
++else()
++    find_package(Vulkan REQUIRED)
++    find_program(GLSLC glslc REQUIRED)
++endif()
+ 
+ set(VKR_GEN "${CMAKE_CURRENT_BINARY_DIR}/vkr_gen")
+ file(MAKE_DIRECTORY "${VKR_GEN}")
+@@ -69,6 +75,10 @@ vkr_shader(frag scene)
+ vkr_shader_variant(frag scene scene_frag_ms MS_DEPTH)
+ 
+ add_library(vkr STATIC vkr.c vkr_probe.c ${VKR_HEADERS})
++if(PS5)
++    # [ps5 port] VK_KHR_display presenter (shares the renderer's device).
++    target_sources(vkr PRIVATE vkr_ps5.c)
++endif()
+ # vkr_backend.c is added by the game build (needs the toolkit headers).
+ target_include_directories(vkr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${VKR_GEN}")
+ target_link_libraries(vkr PUBLIC Vulkan::Vulkan)
+diff --git a/src/vk/vkr.c b/src/vk/vkr.c
+index 799f05e..d9ae837 100644
+--- a/src/vk/vkr.c
++++ b/src/vk/vkr.c
+@@ -6,6 +6,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <errno.h>
+ #include <vulkan/vulkan.h>
+ 
+ #include "xbox_vert_spv.h"
+@@ -99,6 +100,9 @@ typedef struct {
+     uint8_t *rbh_map;
+     int rbh_noncoherent;
+     uint32_t rbh_w, rbh_h;          /* its size, taken at submit */
++    VkImage rbh_img;                /* [ps5] full-res image the presenter blits */
++    VkDeviceMemory rbh_img_mem;
++    int rbh_img_ready;              /* it has been written: reuse needs a layout transition */
+     int busy;                       /* submitted, read-back not released yet */
+     /* RECOMP_VKR_GPUPROF: a timestamp after every draw of the frame */
+     VkQueryPool qp;
+@@ -180,6 +184,8 @@ struct VkrContext {
+     VkInstance inst;
+     VkPhysicalDevice phys;
+     VkDevice dev;
++    VkPipelineCache cache;          /* [ps5] persistent pipeline cache */
++    pthread_mutex_t cache_lock;     /* guards cache (creation vs the save thread) */
+     VkQueue queue;
+     uint32_t qfam;
+     VkCommandPool pool;
+@@ -359,6 +365,189 @@ static VkImageAspectFlags ds_aspect(const VkrContext *c)
+     return VK_IMAGE_ASPECT_DEPTH_BIT | (c->has_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+ }
+ 
++/* [ps5 port] Whether the presenter blits the finished frame straight to the
++ * swapchain (no full-resolution CPU readback). RECOMP_PS5_GPU_PRESENT=0 turns
++ * it off and restores the CPU path for A/B comparison. */
++static int gpu_present_on(void)
++{
++#ifdef __FreeBSD__
++    static int v = -1;
++    if (v < 0) {
++        const char *e = getenv("RECOMP_PS5_GPU_PRESENT");
++        v = !(e && *e == '0');
++    }
++    return v;
++#else
++    return 0;
++#endif
++}
++
++#ifdef __FreeBSD__
++/* [ps5 port] Persistent pipeline cache, next to the RADV shader cache. A header
++ * with the device UUID lets a cache from another GPU/driver be ignored instead
++ * of mis-applied. */
++#define PIPE_CACHE_MAGIC 0x50533133u   /* "PS13" */
++
++static volatile uint64_t s_pipe_created;   /* new pipeline states this session */
++
++static const char *pipeline_cache_path(void)
++{
++    return "/data/SSX3/radv-shader-cache/pipeline_cache.bin";
++}
++
++static VkPipelineCache pipeline_cache_load(VkPhysicalDevice phys, VkDevice dev)
++{
++    VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
++    VkPipelineCache cache = VK_NULL_HANDLE;
++    VkPhysicalDeviceProperties pp;
++    FILE *f;
++    uint8_t *data = NULL;
++    size_t n = 0;
++
++    vkGetPhysicalDeviceProperties(phys, &pp);
++    f = fopen(pipeline_cache_path(), "rb");
++    if (f) {
++        struct {
++            uint32_t magic;
++            uint8_t  uuid[VK_UUID_SIZE];
++            uint32_t vendor_id, device_id, api_version, driver_version;
++            uint32_t size;
++        } hdr;
++        const char *reject = NULL;
++        if (fread(&hdr, 1, sizeof hdr, f) != sizeof hdr)
++            reject = "short header";
++        else if (hdr.magic != PIPE_CACHE_MAGIC)
++            reject = "bad magic";
++        else if (memcmp(hdr.uuid, pp.pipelineCacheUUID, VK_UUID_SIZE) != 0)
++            reject = "pipelineCacheUUID mismatch";
++        else if (hdr.vendor_id != pp.vendorID || hdr.device_id != pp.deviceID
++                 || hdr.api_version != pp.apiVersion || hdr.driver_version != pp.driverVersion)
++            reject = "device/driver mismatch";
++        else if (hdr.size > (256u << 20))
++            reject = "implausible size";
++        if (!reject) {
++            n = hdr.size;
++            data = (uint8_t *)malloc(n ? n : 1);
++            if (data && fread(data, 1, n, f) == n) {
++                ci.initialDataSize = n;
++                ci.pInitialData = data;
++            } else {
++                free(data); data = NULL; n = 0;
++                reject = "truncated data";
++            }
++        }
++        if (reject)
++            fprintf(stderr, "[VKR] pipeline cache rejected: %s\n", reject);
++        fclose(f);
++    } else {
++        fprintf(stderr, "[VKR] pipeline cache: no file to load\n");
++    }
++    if (vkCreatePipelineCache(dev, &ci, NULL, &cache) != VK_SUCCESS)
++        cache = VK_NULL_HANDLE;
++    else if (n)
++        fprintf(stderr, "[VKR] pipeline cache seeded with %zu bytes\n", n);
++    free(data);
++    return cache;
++}
++
++/* Write the pipeline cache to disk, atomically (a temp file renamed over the
++ * previous good copy, so a power cut mid-write cannot corrupt it). The GPU-side
++ * read is under cache_lock (no race with a pipeline creation on the render
++ * thread); the file write itself is outside the lock (it can be slow on this
++ * console's filesystem). */
++static void pipeline_cache_save(VkrContext *c)
++{
++    static uint64_t last_saved;
++    size_t n = 0;
++    VkPhysicalDeviceProperties pp;
++    uint8_t *data = NULL;
++    FILE *f;
++    char tmp[560];
++    uint64_t captured;
++
++    if (!c->cache)
++        return;
++    fprintf(stderr, "[VKR] pipeline cache save: begin\n");
++    /* Snapshot the pipeline counter and the cache data under the same lock.
++     * last_saved is set to the captured count, so a pipeline created while the
++     * file is being written is not lost: it leaves the counts unequal and the
++     * next save runs. */
++    pthread_mutex_lock(&c->cache_lock);
++    captured = s_pipe_created;
++    if (captured == last_saved) {
++        pthread_mutex_unlock(&c->cache_lock);
++        fprintf(stderr, "[VKR] pipeline cache save: unchanged, skipped\n");
++        return;
++    }
++    if (vkGetPipelineCacheData(c->dev, c->cache, &n, NULL) == VK_SUCCESS && n) {
++        data = (uint8_t *)malloc(n);
++        if (data && vkGetPipelineCacheData(c->dev, c->cache, &n, data) != VK_SUCCESS) {
++            free(data); data = NULL;
++        }
++    }
++    pthread_mutex_unlock(&c->cache_lock);
++    if (!data || !n) {
++        fprintf(stderr, "[VKR] pipeline cache save: driver returned 0 bytes, skipped\n");
++        return;
++    }
++    fprintf(stderr, "[VKR] pipeline cache save: got %zu bytes, writing\n", n);
++
++    vkGetPhysicalDeviceProperties(c->phys, &pp);
++    snprintf(tmp, sizeof tmp, "%s.tmp", pipeline_cache_path());
++    f = fopen(tmp, "wb");
++    if (!f) {
++        fprintf(stderr, "[VKR] pipeline cache save: fopen %s failed: %s\n",
++                tmp, strerror(errno));
++        free(data);
++        return;
++    }
++    {
++        uint32_t magic = PIPE_CACHE_MAGIC, size = (uint32_t)n;
++        uint32_t ids[4] = { pp.vendorID, pp.deviceID, pp.apiVersion, pp.driverVersion };
++        int ok = 1;
++        ok &= fwrite(&magic, 1, 4, f) == 4;
++        ok &= fwrite(pp.pipelineCacheUUID, 1, VK_UUID_SIZE, f) == VK_UUID_SIZE;
++        ok &= fwrite(ids, 1, sizeof ids, f) == sizeof ids;
++        ok &= fwrite(&size, 1, 4, f) == 4;
++        ok &= fwrite(data, 1, n, f) == n;
++        ok &= (fflush)(f) == 0 && !ferror(f);
++        if (!ok)
++            fprintf(stderr, "[VKR] pipeline cache save: write failed: %s\n", strerror(errno));
++        fclose(f);
++        if (ok && rename(tmp, pipeline_cache_path()) == 0) {
++            fprintf(stderr, "[VKR] pipeline cache saved (%zu bytes)\n", n);
++            last_saved = captured;
++        } else {
++            if (ok)
++                fprintf(stderr, "[VKR] pipeline cache save: rename failed: %s\n", strerror(errno));
++            remove(tmp);
++        }
++    }
++    free(data);
++}
++
++/* Public: save the pipeline cache mid-session (from the background thread in
++ * ps5_setup.c, after a load or on menu return). Safe to call any time. */
++void vkr_pipeline_cache_save(VkrContext *c)
++{
++    pipeline_cache_save(c);
++}
++#endif /* __FreeBSD__ */
++
++/* Create a graphics pipeline under cache_lock, so a concurrent cache save on
++ * the background thread cannot read the cache while it is being written. */
++static VkResult create_pipe_locked(VkrContext *c, VkGraphicsPipelineCreateInfo *pi,
++                                   VkPipeline *out)
++{
++    VkResult r;
++    pthread_mutex_lock(&c->cache_lock);
++    r = vkCreateGraphicsPipelines(c->dev, c->cache, 1, pi, NULL, out);
++    pthread_mutex_unlock(&c->cache_lock);
++    if (r == VK_SUCCESS)
++        s_pipe_created++;
++    return r;
++}
++
+ static void use_frame(VkrContext *c, int i)
+ {
+     c->cur = i;
+@@ -542,10 +731,12 @@ static int make_image_ms(VkrContext *c, VkFormat fmt, VkImageUsageFlags usage,
+     CK(vkCreateImage(c->dev, &ii, NULL, img));
+     if (alloc_image(c, *img, mem) != VK_SUCCESS) return 0;
+     CK(vkBindImageMemory(c->dev, *img, *mem, 0));
+-    vi.image = *img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
+-    vi.subresourceRange.aspectMask = aspect;
+-    vi.subresourceRange.levelCount = levels; vi.subresourceRange.layerCount = 1;
+-    CK(vkCreateImageView(c->dev, &vi, NULL, view));
++    if (view) {
++        vi.image = *img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
++        vi.subresourceRange.aspectMask = aspect;
++        vi.subresourceRange.levelCount = levels; vi.subresourceRange.layerCount = 1;
++        CK(vkCreateImageView(c->dev, &vi, NULL, view));
++    }
+     return 1;
+ }
+ 
+@@ -772,7 +963,7 @@ static int make_crt(VkrContext *c)
+     pi.pVertexInputState = &vin; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
+     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
+     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->crt_layout;
+-    CK(vkCreateGraphicsPipelines(c->dev, VK_NULL_HANDLE, 1, &pi, NULL, &c->crt_pipe));
++    CK(create_pipe_locked(c, &pi, &c->crt_pipe));
+     fprintf(stderr, "[VKR] CRT on: curv %.2f scan %.2f mask %.2f vig %.2f ab %.2f glow %.2f "
+             "bright %.2f mpitch %.1f (0 = auto) flicker %.3f noise %.2f\n",
+             c->crt_p[0], c->crt_p[1], c->crt_p[2], c->crt_p[3], c->crt_p[4],
+@@ -883,7 +1074,7 @@ static int make_scene(VkrContext *c)
+     pi.pVertexInputState = &vin; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
+     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
+     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->sc_layout;
+-    CK(vkCreateGraphicsPipelines(c->dev, VK_NULL_HANDLE, 1, &pi, NULL, &c->sc_pipe));
++    CK(create_pipe_locked(c, &pi, &c->sc_pipe));
+     vkDestroyShaderModule(c->dev, vs, NULL);
+     fprintf(stderr, "[VKR] scene pass on: mblur %.2f (near %.0f, mindist %.0f, edge %.2f, cap %.0f,"
+             " speed %.3f from %.0f to %.0f, reach %.0f)\n", c->sc_p[0], c->sc_p[1], c->sc_p[2], c->sc_p[3],
+@@ -1033,7 +1224,7 @@ static VkPipeline create_pipeline(VkrContext *c, const uint32_t *key)
+     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->layout;
+     {
+         double t0 = vkr_now_ms();
+-        if (vkCreateGraphicsPipelines(c->dev, VK_NULL_HANDLE, 1, &pi, NULL, &pipe) != VK_SUCCESS) {
++        if (create_pipe_locked(c, &pi, &pipe) != VK_SUCCESS) {
+             fprintf(stderr, "[VKR] pipeline creation failed\n");
+             return VK_NULL_HANDLE;
+         }
+@@ -1347,6 +1538,16 @@ static VkSampler get_sampler(VkrContext *c, uint32_t au, uint32_t av, int linear
+ 
+ extern VkPhysicalDevice vkr_pick_device(VkInstance inst, int say);     /* vkr_probe.c */
+ 
++#ifdef __FreeBSD__
++/* [ps5 port] Accessors for the PS5 host's VK_KHR_display presenter: it shares
++ * the renderer's own device (the generated loader keeps a single instance). */
++VkInstance vkr_inst(const VkrContext *c) { return c->inst; }
++VkPhysicalDevice vkr_phys(const VkrContext *c) { return c->phys; }
++VkDevice vkr_dev(const VkrContext *c) { return c->dev; }
++VkQueue vkr_queue(const VkrContext *c) { return c->queue; }
++uint32_t vkr_qfam(const VkrContext *c) { return c->qfam; }
++#endif
++
+ VkrContext *vkr_create(void)
+ {
+     VkrContext *c = (VkrContext *)calloc(1, sizeof *c);
+@@ -1375,6 +1576,14 @@ VkrContext *vkr_create(void)
+     c->cur_off = -1;
+     app.pApplicationName = "ssx3"; app.apiVersion = VKR_API_VERSION;
+     ii.pApplicationInfo = &app;
++#ifdef __FreeBSD__
++    /* [ps5 port] VK_KHR_display + VK_KHR_surface for the direct-to-TV output. */
++    {
++        static const char *inst_exts[] = { "VK_KHR_surface", "VK_KHR_display" };
++        ii.enabledExtensionCount = 2;
++        ii.ppEnabledExtensionNames = inst_exts;
++    }
++#endif
+     if (vkCreateInstance(&ii, NULL, &c->inst) != VK_SUCCESS) goto fail;
+     if ((c->phys = vkr_pick_device(c->inst, 1)) == VK_NULL_HANDLE) goto fail;
+     {
+@@ -1537,6 +1746,10 @@ VkrContext *vkr_create(void)
+         di.ppEnabledExtensionNames = n ? exts : NULL;
+     }
+     if (vkCreateDevice(c->phys, &di, NULL, &c->dev) != VK_SUCCESS) goto fail;
++    pthread_mutex_init(&c->cache_lock, NULL);
++#ifdef __FreeBSD__
++    c->cache = pipeline_cache_load(c->phys, c->dev);
++#endif
+     vkr_push_desc = (PFN_vkCmdPushDescriptorSet)vkGetDeviceProcAddr(c->dev, "vkCmdPushDescriptorSet");
+     if (!vkr_push_desc)
+         vkr_push_desc = (PFN_vkCmdPushDescriptorSet)vkGetDeviceProcAddr(c->dev, "vkCmdPushDescriptorSetKHR");
+@@ -1673,8 +1886,12 @@ static void free_target(VkrContext *c)
+         if (fr->rb_mem) vkFreeMemory(c->dev, fr->rb_mem, NULL);
+         if (fr->rbh) vkDestroyBuffer(c->dev, fr->rbh, NULL);
+         if (fr->rbh_mem) vkFreeMemory(c->dev, fr->rbh_mem, NULL);
++        if (fr->rbh_img) vkDestroyImage(c->dev, fr->rbh_img, NULL);
++        if (fr->rbh_img_mem) vkFreeMemory(c->dev, fr->rbh_img_mem, NULL);
+         fr->rb = fr->rbh = VK_NULL_HANDLE;
+         fr->rb_mem = fr->rbh_mem = VK_NULL_HANDLE;
++        fr->rbh_img = VK_NULL_HANDLE;
++        fr->rbh_img_mem = VK_NULL_HANDLE;
+     }
+     free_image(c, &c->down, &c->down_mem, &c->down_view);
+     free_image(c, &c->crt_in, &c->crt_in_mem, &c->crt_in_view);
+@@ -1843,6 +2060,11 @@ void vkr_destroy(VkrContext *c)
+     for (int i = VKR_FRAMES; i < VKR_FRAMES + VKR_XFRAMES; i++)
+         vkDestroyFence(c->dev, c->fr[i].fence, NULL);
+     vkDestroyCommandPool(c->dev, c->pool, NULL);
++#ifdef __FreeBSD__
++    pipeline_cache_save(c);
++    if (c->cache)
++        vkDestroyPipelineCache(c->dev, c->cache, NULL);
++#endif
+     vkDestroyDevice(c->dev, NULL);
+     vkDestroyInstance(c->inst, NULL);
+     free(c);
+@@ -1964,10 +2186,21 @@ static int make_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
+             return 0;
+         c->fr[f].rb_map = (uint8_t *)map;
+         if (c->scale != 1.0f || c->scale_x != 1.0f) {
+-            if (!make_buffer_ex(c, (VkDeviceSize)c->sw * c->sh * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+-                                &c->fr[f].rbh, &c->fr[f].rbh_mem, &map, 1, &c->fr[f].rbh_noncoherent))
+-                return 0;
+-            c->fr[f].rbh_map = (uint8_t *)map;
++#ifdef __FreeBSD__
++            if (gpu_present_on()) {
++                if (!make_image(c, VK_FORMAT_B8G8R8A8_UNORM,
++                                VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
++                                VK_IMAGE_ASPECT_COLOR_BIT, &c->fr[f].rbh_img, &c->fr[f].rbh_img_mem,
++                                NULL, c->sw, c->sh))
++                    return 0;
++            } else
++#endif
++            {
++                if (!make_buffer_ex(c, (VkDeviceSize)c->sw * c->sh * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
++                                    &c->fr[f].rbh, &c->fr[f].rbh_mem, &map, 1, &c->fr[f].rbh_noncoherent))
++                    return 0;
++                c->fr[f].rbh_map = (uint8_t *)map;
++            }
+         }
+     }
+     if (c->scale != 1.0f || c->scale_x != 1.0f)
+@@ -3643,8 +3876,41 @@ static int flip_submit(VkrContext *c)
+         int sh_ok = shared_copy(c, slot, out);
+         if ((!sh_ok && !c->hf_extra) || c->want_full) {
+             c->fr[slot].rbh_w = c->sw; c->fr[slot].rbh_h = c->sh;
+-            vkCmdCopyImageToBuffer(c->cmd, out, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+-                                   c->fr[slot].rbh, 1, &cp);
++            if (gpu_present_on() && c->fr[slot].rbh_img) {
++                /* The finished image goes to a per-frame image the presenter
++                 * blits straight to the swapchain: no 33 MB @4K readback
++                 * through the CPU, no re-upload. The copy is part of this
++                 * frame's submit, so it runs before the next frame reuses
++                 * `out` (a shared target). */
++                VkImageCopy ic = {0};
++                ic.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++                ic.srcSubresource.layerCount = 1;
++                ic.dstSubresource = ic.srcSubresource;
++                ic.extent.width = c->sw; ic.extent.height = c->sh; ic.extent.depth = 1;
++                if (c->fr[slot].rbh_img_ready) {
++                    /* The presenter's blit read it as TRANSFER_SRC: wait for
++                     * that read before writing it again. */
++                    barrier(c, c->fr[slot].rbh_img, VK_IMAGE_ASPECT_COLOR_BIT,
++                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
++                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
++                } else {
++                    barrier(c, c->fr[slot].rbh_img, VK_IMAGE_ASPECT_COLOR_BIT,
++                            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, 0,
++                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
++                    c->fr[slot].rbh_img_ready = 1;
++                }
++                vkCmdCopyImage(c->cmd, out, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                               c->fr[slot].rbh_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &ic);
++                barrier(c, c->fr[slot].rbh_img, VK_IMAGE_ASPECT_COLOR_BIT,
++                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
++                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
++            } else {
++                vkCmdCopyImageToBuffer(c->cmd, out, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                                       c->fr[slot].rbh, 1, &cp);
++            }
+         }
+         if (!c->hf_extra) {             /* an image between game frames: the window's only */
+         barrier(c, c->down, VK_IMAGE_ASPECT_COLOR_BIT,
+@@ -3792,6 +4058,18 @@ const uint8_t *vkr_frame_pixels_full(VkrContext *c, int slot, uint32_t *w, uint3
+     return c->fr[slot].rbh_map;
+ }
+ 
++/* [ps5 port] After vkr_frame_pixels: the frame's full-resolution image for the
++ * presenter to blit to the swapchain (no CPU readback), or VK_NULL_HANDLE when
++ * the CPU path is in use. The image is in TRANSFER_SRC_OPTIMAL and stable until
++ * vkr_frame_release. */
++VkImage vkr_frame_image_full(VkrContext *c, int slot, uint32_t *w, uint32_t *h)
++{
++    if (!c->fr[slot].rbh_img || !c->fr[slot].rbh_w)
++        return VK_NULL_HANDLE;
++    *w = c->fr[slot].rbh_w; *h = c->fr[slot].rbh_h;
++    return c->fr[slot].rbh_img;
++}
++
+ void vkr_frame_release(VkrContext *c, int slot)
+ {
+     pthread_mutex_lock(&c->lock);
+diff --git a/src/vk/vkr.h b/src/vk/vkr.h
+index 31f528f..c10fe37 100644
+--- a/src/vk/vkr.h
++++ b/src/vk/vkr.h
+@@ -206,4 +206,26 @@ int vkr_hf_replay(VkrContext *c, float t);
+ double vkr_wait_ms(VkrContext *c);
+ void vkr_want_full(VkrContext *c, int on);
+ 
++/* [ps5 port] The Vulkan handles the PS5 host needs to build a VK_KHR_display
++ * surface and present on the renderer's own device (the generated loader holds
++ * a single instance, so the presenter must share it). */
++#ifdef __FreeBSD__
++#include <vulkan/vulkan.h>
++VkInstance       vkr_inst(const VkrContext *c);
++VkPhysicalDevice vkr_phys(const VkrContext *c);
++VkDevice         vkr_dev(const VkrContext *c);
++VkQueue          vkr_queue(const VkrContext *c);
++uint32_t         vkr_qfam(const VkrContext *c);
++/* Present one frame (px: w*h B8G8R8A8) to the TV (src/vk/vkr_ps5.c). */
++int              vkr_ps5_present(VkrContext *c, const uint8_t *px, uint32_t w, uint32_t h);
++/* Present the frame's finished image (TRANSFER_SRC_OPTIMAL) by blitting it to
++ * the swapchain (no CPU readback). */
++int              vkr_ps5_present_image(VkrContext *c, VkImage img, uint32_t w, uint32_t h);
++/* The frame's full-res image to present (after vkr_frame_pixels), or
++ * VK_NULL_HANDLE when the CPU path is in use. */
++VkImage          vkr_frame_image_full(VkrContext *c, int slot, uint32_t *w, uint32_t *h);
++/* Save the persistent pipeline cache mid-session (safe from any thread). */
++void             vkr_pipeline_cache_save(VkrContext *c);
++#endif
++
+ #endif
+diff --git a/src/vk/vkr_backend.c b/src/vk/vkr_backend.c
+index bff1f46..b8a5298 100644
+--- a/src/vk/vkr_backend.c
++++ b/src/vk/vkr_backend.c
+@@ -22,8 +22,9 @@
+ #endif
+ 
+ /* RECOMP_VKR_STATS=1: where the backend's time goes, once a second. */
+-static double s_t[8];            /* draw total, lookup+hash, decode+upload, vkr_draw, flip, -, decode, create */
+-static unsigned s_n[3];          /* draws, texture creates, flips */
++static double s_t[12];           /* draw total, lookup+hash, decode+upload, vkr_draw, flip,
++                                    state(fill_state), decode, create, build_idx, vertices, pick_target, vsh draw-total */
++static unsigned s_n[4];          /* draws (CPU), texture creates, flips, draws (vsh/GPU) */
+ static int s_stats = -1;
+ 
+ static double now_ms(void)
+@@ -84,6 +85,9 @@ _Static_assert(sizeof(VkrVertex) == sizeof(Nv2aVshOutput),
+ 
+ static VkrContext *s_vk;
+ 
++/* [ps5 port] The renderer context, for the pipeline-cache background thread. */
++VkrContext *vkr_backend_context(void) { return s_vk; }
++
+ extern double g_vkr_alloc_ms;
+ extern unsigned g_vkr_allocs;
+ 
+@@ -96,10 +100,10 @@ static void stats_tick(void)
+     if (t - last < 1000.0)
+         return;
+     vkr_mem_info(s_vk, &ntex, &mb);
+-    fprintf(stderr, "[VKRSTAT] draws %u tex-creates %u flips %u | ms/s: draw-total %.0f lookup+hash %.0f"
+-            " decode+upload %.0f (decode %.0f, hd+create %.0f, of it %u vkAllocateMemory %.0f) vkr_draw %.0f flip %.0f"
+-            " | %u textures, images %u MB\n", s_n[0], s_n[1], s_n[2],
+-            s_t[0], s_t[1], s_t[2], s_t[6], s_t[7], g_vkr_allocs, g_vkr_alloc_ms, s_t[3], s_t[4], ntex, mb);
++    fprintf(stderr, "[VKRSTAT] draws CPU %u vsh %u flips %u | ms/s: draw-total CPU %.0f vsh %.0f | state %.0f build_idx %.0f vertices %.0f"
++            " lookup+hash %.0f decode+upload %.0f vkr_draw %.0f pick_target %.0f flip %.0f"
++            " | %u textures, images %u MB\n", s_n[0], s_n[3], s_n[2],
++            s_t[0], s_t[11], s_t[5], s_t[8], s_t[9], s_t[1], s_t[2], s_t[3], s_t[10], s_t[4], ntex, mb);
+     g_vkr_alloc_ms = 0; g_vkr_allocs = 0;
+     memset(s_t, 0, sizeof s_t); memset(s_n, 0, sizeof s_n);
+     last = t;
+@@ -508,11 +512,30 @@ static void *flip_thread(void *unused)
+                     }
+                 }
+             }
++            full = NULL;
++#ifdef __FreeBSD__
++            {
++                /* The GPU path (blit the finished image to the swapchain) is
++                 * independent of the CPU readback: with it, no full-res
++                 * buffer is even allocated. */
++                VkImage img = vkr_frame_image_full(s_vk, j.slot, &fw, &fh);
++                if (img != VK_NULL_HANDLE) {
++                    vkr_ps5_present_image(s_vk, img, fw, fh);
++                } else {
++                    full = vkr_frame_pixels_full(s_vk, j.slot, &fw, &fh);
++                    if (full) {
++                        vkr_ps5_present(s_vk, full, fw, fh);
++                        record_frame(full, fw, fh);
++                    }
++                }
++            }
++#else
+             full = vkr_frame_pixels_full(s_vk, j.slot, &fw, &fh);
+             if (full) {
+                 xbox_FramebufferPublishImageVbl((const uint32_t *)full, fw, fh, j.vblank_ms);
+                 record_frame(full, fw, fh);
+             }
++#endif
+             if (full && j.shot)
+                 mbtest_write(&j, full, fw, fh);
+         }
+@@ -2591,10 +2614,12 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
+     if (s_no_shadows && t->swizzled)
+         return 1;                       /* a rider shadow map's caster */
+ 
+-    double td = 0;
++    double td = 0, tpx = 0;
+     if (s_stats < 0) s_stats = getenv("RECOMP_VKR_STATS") != NULL;
+     if (s_stats) { td = now_ms(); stats_tick(); }
++    tpx = s_stats ? now_ms() : 0;
+     if (!pick_target(t, &offscreen)) {
++        if (s_stats) s_t[10] += now_ms() - tpx;
+         /* RECOMP_VKR_SKIP_RT=1 (measurement): drop draws into swizzled
+          * render targets (the rider shadow maps) instead of handing them to
+          * the software rasteriser -- what drawing them costs. */
+@@ -2603,8 +2628,13 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
+             skip_rt = getenv("RECOMP_VKR_SKIP_RT") != NULL;
+         return skip_rt && t->swizzled;
+     }
+-    if (!(idx = build_idx(prim, n, &k, &topo)))
++    if (s_stats) s_t[10] += now_ms() - tpx;
++    tpx = s_stats ? now_ms() : 0;
++    if (!(idx = build_idx(prim, n, &k, &topo))) {
++        if (s_stats) s_t[8] += now_ms() - tpx;
+         return 0;
++    }
++    if (s_stats) s_t[8] += now_ms() - tpx;
+     if (!k)
+         return 1;
+     /* The vertex program output is relative to the surface origin, which is
+@@ -2612,10 +2642,15 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
+     {
+         VkrDrawState st;
+         memset(&st, 0, sizeof st);
++        tpx = s_stats ? now_ms() : 0;
+         fill_state(t, &st);
++        if (s_stats) s_t[5] += now_ms() - tpx;
+         st.topology = topo;
+-        if (!offscreen)
++        if (!offscreen) {
++            tpx = s_stats ? now_ms() : 0;
+             v = hud_vertices(v, n, &st.hud_shift);
++            if (s_stats) s_t[9] += now_ms() - tpx;
++        }
+         if (s_gl_on < 0) s_gl_on = getenv("RECOMP_GLITCH_CATCH") != NULL;
+         if (s_gl_on) gl_record(prim, n, v, offscreen, 0);
+         {
+@@ -2645,6 +2680,7 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
+                         b[4], b[5], b[6], b[7], ti.offset);
+             }
+         }
++        tpx = s_stats ? now_ms() : 0;
+         {
+             /* Only a pass across the whole screen keeps its edge vertices on
+              * the edges of the wide frame. Deciding that per vertex stretched
+@@ -2671,6 +2707,7 @@ static int be_draw(const Nv2aTarget *t, uint32_t prim, const Nv2aVshOutput *v, u
+             st.clip2d = !offscreen && !st.keep_edges && !st.menu_2d && n && v[0].pos[3] == 1.0f
+                          && ssx3_WidescreenNow();
+         }
++        if (s_stats) s_t[9] += now_ms() - tpx;
+         double t2;
+         bind_textures(&st);
+         primlog(&st, n, 0);
+@@ -2801,13 +2838,17 @@ static int be_draw_vsh(const Nv2aTarget *t, uint32_t prim, const float *in, uint
+ {
+     uint32_t *idx, k = 0, topo;
+     int offscreen;
+-    double td = 0;
++    double td = 0, tpx = 0;
+     if (s_trace == 2)
+         return 0;
+     if (s_stats < 0) s_stats = getenv("RECOMP_VKR_STATS") != NULL;
+     if (s_stats) { td = now_ms(); stats_tick(); }
+-    if (!pick_target(t, &offscreen))
++    tpx = s_stats ? now_ms() : 0;
++    if (!pick_target(t, &offscreen)) {
++        if (s_stats) s_t[10] += now_ms() - tpx;
+         return 0;
++    }
++    if (s_stats) s_t[10] += now_ms() - tpx;
+     /* 2D draws in widescreen game: the CPU runs the program, so be_draw sees
+      * the HUD's marks and can move it to its edge (hud_vertices). Which
+      * draws are 2D: vertex 0 run on the CPU, w == 1. (A size limit decided
+@@ -2815,20 +2856,28 @@ static int be_draw_vsh(const Nv2aTarget *t, uint32_t prim, const float *in, uint
+      * for a frame: the HUD jumped between the edge and the 4:3 middle.) */
+     if (!offscreen && hud_edges_on() && draw_is_2d(in, p))
+         return 0;
+-    if (!(idx = build_idx(prim, n, &k, &topo)))
++    tpx = s_stats ? now_ms() : 0;
++    if (!(idx = build_idx(prim, n, &k, &topo))) {
++        if (s_stats) s_t[8] += now_ms() - tpx;
+         return 0;
++    }
++    if (s_stats) s_t[8] += now_ms() - tpx;
+     if (!k)
+         return 1;
+     {
+         VkrDrawState st;
+         double t2;
+         memset(&st, 0, sizeof st);
++        tpx = s_stats ? now_ms() : 0;
+         fill_state(t, &st);
++        if (s_stats) s_t[5] += now_ms() - tpx;
+         st.topology = topo;
+         st.keep_edges = 1;              /* 2D here only with the HUD layout off */
+         if (!offscreen) {
++            tpx = s_stats ? now_ms() : 0;
+             st.menu_2d = s_menu_page;
+             menu_rider(in, p, &st);
++            if (s_stats) s_t[9] += now_ms() - tpx;
+         }
+         if (s_gl_on < 0) s_gl_on = getenv("RECOMP_GLITCH_CATCH") != NULL;
+         if (s_gl_on) gl_record(prim, n, NULL, offscreen, 1);
+@@ -2926,10 +2975,10 @@ static int be_draw_vsh(const Nv2aTarget *t, uint32_t prim, const float *in, uint
+                     s_hf_nops--;
+             }
+         }
+-        if (s_stats) { s_t[3] += now_ms() - t2; s_n[0]++; }
++        if (s_stats) { s_t[3] += now_ms() - t2; s_n[3]++; }
+     }
+     s_dirty = 1;
+-    if (s_stats) s_t[0] += now_ms() - td;
++    if (s_stats) s_t[11] += now_ms() - td;
+     return 1;
+ }
+ 

@@ -1,0 +1,23 @@
+# Source-only repository. Keep dumps and build workspaces outside this tree.
+*
+!*/
+!/.gitignore
+!/LICENSE
+!/README.md
+!/CREDITS.md
+!/BUILD.md
+!/build-local.sh
+!/licenses/*.txt
+!/examples/*.ini
+!/patches/*.patch
+!/ps5/cmake/*.cmake
+!/ps5/include/*.h
+!/ps5/src/*.c
+!/ps5/src/*.h
+!/ps5/tests/*.c
+!/ps5/tests/*.h
+!/ps5/tools/*.py
+!/ps5/tools/*.sh
+!/tools/*.py
+!/store/setup.example.json
+!/.github/workflows/source.yml

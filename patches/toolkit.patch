@@ -1,0 +1,756 @@
+diff --git a/src/apu/CMakeLists.txt b/src/apu/CMakeLists.txt
+index d040a0c..5367a78 100644
+--- a/src/apu/CMakeLists.txt
++++ b/src/apu/CMakeLists.txt
+@@ -5,15 +5,28 @@
+ # Global Processor (GP): Stub - effects bypass
+ # Encode Processor (EP): Stub - direct mixbin passthrough
+ 
+-add_library(xbox_apu STATIC
+-    apu_core.c
+-    apu_vp.c
+-    apu_dsp.c
+-    apu_mmio_hook.c
+-    apu_xaudio2.c
+-    apu_sdl2.c
+-    apu_wav.c
+-)
++if(PS5)
++    # [ps5 port] silence backend (apu_ps5.c) instead of SDL2.
++    add_library(xbox_apu STATIC
++        apu_core.c
++        apu_vp.c
++        apu_dsp.c
++        apu_mmio_hook.c
++        apu_xaudio2.c
++        ${SSX3_PS5_APU}
++        apu_wav.c
++    )
++else()
++    add_library(xbox_apu STATIC
++        apu_core.c
++        apu_vp.c
++        apu_dsp.c
++        apu_mmio_hook.c
++        apu_xaudio2.c
++        apu_sdl2.c
++        apu_wav.c
++    )
++endif()
+ 
+ target_include_directories(xbox_apu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+ 
+@@ -45,6 +58,9 @@ if(WIN32)
+ elseif(EMSCRIPTEN)
+     # xa2_* feed an AudioWorklet (apu_xaudio2.c, web/ in the game project)
+     target_link_libraries(xbox_apu PRIVATE platform m)
++elseif(PS5)
++    # [ps5 port] no SDL2: platform + libm (the silence backend).
++    target_link_libraries(xbox_apu PRIVATE platform m)
+ else()
+     # POSIX (macOS, Linux): platform layer (Win32 primitives on POSIX),
+     # SDL2 for the audio device (apu_sdl2.c) and libm
+diff --git a/src/d3d/CMakeLists.txt b/src/d3d/CMakeLists.txt
+index 973b6c7..27ecdff 100644
+--- a/src/d3d/CMakeLists.txt
++++ b/src/d3d/CMakeLists.txt
+@@ -17,7 +17,7 @@ if(WIN32)
+     # Offline smoke test for the pure format layer (no D3D11 device needed).
+     add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../tests/d3d8_smoke
+                      ${CMAKE_CURRENT_BINARY_DIR}/d3d8_smoke)
+-elseif(EMSCRIPTEN)
++elseif(EMSCRIPTEN OR PS5)
+     # The GL HLE path serves titles that call D3D through the kernel; SSX 3
+     # links its own D3D and draws through the NV2A executor.
+     add_library(xbox_d3d8 INTERFACE)
+diff --git a/src/input/CMakeLists.txt b/src/input/CMakeLists.txt
+index 18f6582..1b642d0 100644
+--- a/src/input/CMakeLists.txt
++++ b/src/input/CMakeLists.txt
+@@ -1,9 +1,17 @@
+ # Xbox Input → XInput Compatibility Layer
+ 
+-add_library(xbox_input STATIC
+-    xinput_device.c
+-    keyboard.c          # the key table and the one key map (every host)
+-)
++if(PS5)
++    # [ps5 port] DualSense backend instead of XInput/SDL2 (input_ps5.c).
++    add_library(xbox_input STATIC
++        ${SSX3_PS5_INPUT}
++        keyboard.c          # the key table and the one key map (every host)
++    )
++else()
++    add_library(xbox_input STATIC
++        xinput_device.c
++        keyboard.c          # the key table and the one key map (every host)
++    )
++endif()
+ 
+ target_include_directories(xbox_input PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+ 
+@@ -26,6 +34,8 @@ if(WIN32)
+ elseif(EMSCRIPTEN)
+     # Browser: the page hands pads and keys over (xinput_device.c web_pad).
+     target_link_libraries(xbox_input PUBLIC platform)
++elseif(PS5)
++    target_link_libraries(xbox_input PUBLIC platform)
+ else()
+     find_package(SDL2 REQUIRED)
+     # The SDL window's key and focus events into that table.
+diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
+index 58f3159..6b8fa4e 100644
+--- a/src/kernel/CMakeLists.txt
++++ b/src/kernel/CMakeLists.txt
+@@ -53,7 +53,7 @@ if(WIN32)
+     # platform is an INTERFACE target on Windows: it contributes the src/
+     # include path that "platform/xbox_winnt.h" resolves against.
+     target_link_libraries(xbox_kernel PUBLIC platform kernel32 bcrypt)
+-elseif(EMSCRIPTEN OR APPLE)
++elseif(EMSCRIPTEN OR APPLE OR PS5)
+     # kernel_crypto.c is self-contained; nothing calls into OpenSSL.
+     target_link_libraries(xbox_kernel PUBLIC platform)
+ else()
+diff --git a/src/kernel/kernel.h b/src/kernel/kernel.h
+index 293e8c1..f9e4916 100644
+--- a/src/kernel/kernel.h
++++ b/src/kernel/kernel.h
+@@ -820,6 +820,8 @@ void     xbox_GuestCpuBlocked(void);   /* a bridge blocks inside a non-blocking
+ void     xbox_GuestCpuPreempt(uint32_t va); /* RECOMP_BACK_EDGE with the flag set */
+ int      xbox_GuestCpuEnterCallback(void);      /* 1 when it took the CPU */
+ void     xbox_GuestCpuLeaveCallback(int took);
++void     xbox_NoPreemptEnter(void);     /* a non-preemptible section (nested) */
++void     xbox_NoPreemptLeave(void);
+ unsigned long xbox_GuestCpuOwner(void);         /* the holder's tid, 0 when free */
+ int      xbox_GuestCpuWaiting(void);            /* threads queued for it */
+ /* Read by RECOMP_BACK_EDGE: a waiter has waited its quantum; the holder
+diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
+index d75ded5..cf35a48 100644
+--- a/src/kernel/kernel_bridge.c
++++ b/src/kernel/kernel_bridge.c
+@@ -11770,8 +11770,8 @@ void xbox_GuestCpuInfo(unsigned long *tid, unsigned long *held_ms, long *waiters
+     if (waiters) *waiters = xbox_GuestCpuWaiting();
+ }
+ 
+-void xbox_NoPreemptEnter(void) {}
+-void xbox_NoPreemptLeave(void) {}
++/* xbox_NoPreemptEnter/Leave live in kernel_guest_cpu.c (they need t_held and
++ * t_no_preempt, which are private to that file). */
+ 
+ void recomp_loop_yield(void)
+ {
+diff --git a/src/kernel/kernel_guest_cpu.c b/src/kernel/kernel_guest_cpu.c
+index 299dd69..e686127 100644
+--- a/src/kernel/kernel_guest_cpu.c
++++ b/src/kernel/kernel_guest_cpu.c
+@@ -88,6 +88,7 @@ static volatile LONG s_owner_tid;
+ 
+ static XBOX_THREAD_LOCAL int t_guest;       /* this host thread runs a guest thread */
+ static XBOX_THREAD_LOCAL int t_held;        /* and holds the guest CPU */
++static XBOX_THREAD_LOCAL int t_no_preempt;  /* inside xbox_NoPreemptEnter/Leave (nested) */
+ /* The thread's turn: from the acquire that followed a wait or a hand-off
+  * to the hand-off that ends it. A soft release the caller barges back from
+  * keeps the turn open; one a waiter took the CPU at ends it there, which
+@@ -318,6 +319,7 @@ static int ordinal_may_block(uint32_t ordinal)
+     case 231:                           /* NtSuspendThread */
+     case 233: case 234: case 235:       /* NtWaitFor{Single,SingleEx,MultipleEx} */
+     case 236: case 237:                 /* NtWriteFile, NtWriteFileGather */
++    case 277: case 278:                 /* RtlEnterCriticalSection{,AndRegion} (contended) */
+         return 1;
+     default:
+         return 0;
+@@ -363,10 +365,22 @@ int xbox_GuestCpuRelease(int kind, uint32_t where)
+          * every waiter, and the waiter's own KfRaiseIrql then blocks on the
+          * gate. The call soft-releases and barges back, as the back edge
+          * refuses to hand over there. */
+-        else if (where == 238 /* NtYieldExecution */
+-            || (s_waiting && !xbox_IrqlThisThreadBlocksDpcs()
+-                && (preempt_get()
+-                    || xbox_HostNowNs() - t_turn_ns >= s_quantum_ns)))
++        else if (where == 238 /* NtYieldExecution */)
++            guest_cpu_handoff(kind, where);
++        else if (t_no_preempt > 0) {
++            /* A non-preemptible section (xbox_NoPreemptEnter): keep the CPU
++             * through the kernel call so the section is atomic, as the
++             * console's dispatcher never preempts a thread there. A call
++             * that may block still releases the CPU (no deadlock) and
++             * barges back on return, its turn left open. */
++            if (ordinal_may_block(where))
++                guest_cpu_soft_release(kind, where, 1);
++            else
++                preempt_set(0);
++        }
++        else if (s_waiting && !xbox_IrqlThisThreadBlocksDpcs()
++            && (preempt_get()
++                || xbox_HostNowNs() - t_turn_ns >= s_quantum_ns))
+             guest_cpu_handoff(kind, where);
+         else
+             guest_cpu_soft_release(kind, where, ordinal_may_block(where));
+@@ -406,7 +420,7 @@ void xbox_GuestCpuPreempt(uint32_t va)
+ {
+     if (!t_held)
+         return;
+-    if (!s_waiting || xbox_IrqlThisThreadBlocksDpcs()) {
++    if (t_no_preempt > 0 || !s_waiting || xbox_IrqlThisThreadBlocksDpcs()) {
+         preempt_set(0);
+         return;
+     }
+@@ -415,6 +429,24 @@ void xbox_GuestCpuPreempt(uint32_t va)
+     guest_cpu_acquire(0);
+ }
+ 
++/* A short non-preemptible section (RECOMP_STRM_PARSE_ATOMIC): the calling
++ * guest thread keeps the CPU through the kernel calls and loop back edges
++ * inside it, as the console's dispatcher never preempts a thread between a
++ * lock's publish and its re-read. Nesting is counted; a blocking wait inside
++ * the section still releases the CPU (xbox_GuestCpuRelease above), so it
++ * cannot deadlock. No-ops when the guest lock is off. */
++void xbox_NoPreemptEnter(void)
++{
++    if (xbox_GuestCpuOn())
++        t_no_preempt++;
++}
++
++void xbox_NoPreemptLeave(void)
++{
++    if (t_no_preempt > 0)
++        t_no_preempt--;
++}
++
+ /* Guest code a bridge runs on a guest thread (an unwind handler, a
+  * KeSynchronizeExecution routine, a worker run inline) is thread code on
+  * the console too, so it holds the CPU; the bridge let go of it at the
+diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
+index 31972ea..580b1c2 100644
+--- a/src/kernel/xbox_memory_layout.c
++++ b/src/kernel/xbox_memory_layout.c
+@@ -2861,11 +2861,13 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+      */
+     {
+         static const uintptr_t try_bases[] = {
++#if !defined(__PROSPERO__)
+             XBOX_BASE_ADDRESS,      /* 0x00010000 - original Xbox address */
+             0x00800000,             /* 8 MB - above typical PEB/TEB region */
+             0x01000000,             /* 16 MB */
+             0x02000000,             /* 32 MB */
+             0x10000000,             /* 256 MB */
++#endif
+             0,                      /* sentinel - let OS choose */
+         };
+ 
+@@ -2920,6 +2922,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+             g_span_whole_window = 1;
+         }
+         g_span_base = VirtualAlloc(NULL, g_span_size, MEM_RESERVE, PAGE_NOACCESS);
++#if defined(__linux__) || defined(__PROSPERO__)
++        if (g_span_base && !win32_reserve_arena(g_span_base, g_span_size)) {
++            VirtualFree(g_span_base, g_span_size, MEM_RELEASE);
++            g_span_base = NULL;
++        }
++#endif
+         if (g_span_base) {
+             VirtualFree(g_span_base, g_memory_size, MEM_RELEASE);
+             g_memory_base = MapViewOfFileEx(g_mapping_handle,
+diff --git a/src/platform/win32_compat.c b/src/platform/win32_compat.c
+index 1e5649a..4cd378b 100644
+--- a/src/platform/win32_compat.c
++++ b/src/platform/win32_compat.c
+@@ -40,6 +40,11 @@
+ #include <sys/stat.h>
+ #include <mach/mach.h>
+ #include <mach/mach_vm.h>
++#elif defined(__FreeBSD__)
++#include <sys/stat.h>   /* [ps5 port] FreeBSD has no sysinfo(2) */
++#if defined(__PROSPERO__)
++#include <ps5platform/shm.h>   /* [ps5 port] guest memory in direct memory */
++#endif
+ #else
+ #if !defined(__EMSCRIPTEN__)
+ #include <sys/sysinfo.h>
+@@ -47,6 +52,10 @@
+ #endif
+ 
+ /* ===================================================================== */
++#ifndef MAP_NORESERVE
++#define MAP_NORESERVE 0   /* FreeBSD (and so the PS5): reservations never commit */
++#endif
++
+ /* Last-error (thread-local)                                             */
+ /* ===================================================================== */
+ 
+@@ -322,6 +331,10 @@ typedef struct w32_object {
+     int             fd;
+     SIZE_T          map_size;
+     char           *file_path;
++#if defined(__PROSPERO__)
++    struct ps5_shm  shm;            /* direct memory behind a file mapping */
++    int             has_shm;
++#endif
+ 
+     /* a file or directory inside the mounted disc image (kernel/xiso.c):
+      * 0 = an ordinary host file; 1 = image file, 2 = image directory */
+@@ -1156,6 +1169,15 @@ static DWORD_PTR process_mask_capture(void)
+                 if (CPU_ISSET(i, &set))
+                     mask |= (DWORD_PTR)1 << i;
+     }
++#elif defined(__PROSPERO__)
++    {
++        /* [ps5 port] The SDK's 64-bit mask, not FreeBSD's cpuset_t. */
++        extern void *scePthreadSelf(void);
++        extern int scePthreadGetaffinity(void *thread, uint64_t *m);
++        uint64_t m = 0;
++        if (scePthreadGetaffinity(scePthreadSelf(), &m) == 0 && m)
++            mask = (DWORD_PTR)m;
++    }
+ #endif
+     if (!mask) {
+         long n = sysconf(_SC_NPROCESSORS_ONLN);
+@@ -1367,6 +1389,24 @@ DWORD_PTR SetThreadAffinityMask(HANDLE h, DWORD_PTR mask)
+             return 0;
+         return prev ? prev : mask;
+     }
++#elif defined(__PROSPERO__)
++    {
++        /* [ps5 port] Sony's 64-bit mask, through the SDK's pthread call
++         * (FreeBSD's pthread_setaffinity_np refuses the console's mask with
++         * ERANGE). The caller pins the current thread, as xbox_GuestThreadPin
++         * does. */
++        extern void *scePthreadSelf(void);
++        extern int scePthreadSetaffinity(void *thread, uint64_t m);
++        uint64_t want = 0;
++        int i;
++        (void)th;
++        for (i = 0; i < 64; i++)
++            if (mask & ((DWORD_PTR)1 << i))
++                want |= 1ull << i;
++        if (scePthreadSetaffinity(scePthreadSelf(), want) != 0)
++            return 0;
++        return mask;
++    }
+ #else
+     /* No thread affinity on this host: macOS has only affinity tags, a
+      * hint, so the guest threads' one-core pin (RECOMP_GUEST_CPUS) does
+@@ -1698,14 +1738,153 @@ static void *mach_map_fixed(void *address, size_t size, int prot)
+ void view_register(void *addr, size_t len);
+ size_t view_take(const void *addr);
+ 
++/* ---- Reserved arena (ps5 direct memory) ---------------------------------
++ * One PROT_NONE reservation the caller owns, whose pages fixed-address
++ * requests may take over (win32_reserve_arena). Inert until registered. */
++enum { ARENA_OUTSIDE, ARENA_FREE, ARENA_LIVE, ARENA_MIXED };
++
++static pthread_mutex_t s_arena_lock = PTHREAD_MUTEX_INITIALIZER;
++static uintptr_t s_arena_lo, s_arena_hi;
++static size_t    s_arena_page;
++static uint8_t  *s_arena_live;          /* bitmap, one bit per page */
++
++BOOL win32_reserve_arena(void *base, size_t size)
++{
++    size_t page = (size_t)sysconf(_SC_PAGESIZE);
++    size_t pages = size / page;
++    uint8_t *bits = (uint8_t *)calloc((pages + 7) / 8, 1);
++    if (!bits || ((uintptr_t)base | size) & (page - 1)) { free(bits); return FALSE; }
++    pthread_mutex_lock(&s_arena_lock);
++    free(s_arena_live);
++    s_arena_live = bits; s_arena_page = page;
++    s_arena_lo = (uintptr_t)base; s_arena_hi = (uintptr_t)base + size;
++    pthread_mutex_unlock(&s_arena_lock);
++    return TRUE;
++}
++
++static int arena_state_locked(uintptr_t lo, size_t len)
++{
++    uintptr_t hi = lo + len;
++    size_t first, last, i, live = 0;
++    if (!s_arena_live || len == 0 || hi <= s_arena_lo || lo >= s_arena_hi)
++        return ARENA_OUTSIDE;
++    if (lo < s_arena_lo || hi > s_arena_hi) return ARENA_MIXED;
++    first = (lo - s_arena_lo) / s_arena_page;
++    last  = (hi - s_arena_lo + s_arena_page - 1) / s_arena_page;
++    for (i = first; i < last; i++)
++        live += (s_arena_live[i >> 3] >> (i & 7)) & 1;
++    if (live == 0) return ARENA_FREE;
++    return live == last - first ? ARENA_LIVE : ARENA_MIXED;
++}
++static int arena_state(const void *addr, size_t len)
++{
++    int r;
++    pthread_mutex_lock(&s_arena_lock);
++    r = arena_state_locked((uintptr_t)addr, len);
++    pthread_mutex_unlock(&s_arena_lock);
++    return r;
++}
++static void arena_mark(const void *addr, size_t len, int live)
++{
++    uintptr_t lo = (uintptr_t)addr;
++    size_t first, last, i;
++    pthread_mutex_lock(&s_arena_lock);
++    if (arena_state_locked(lo, len) != ARENA_OUTSIDE && lo >= s_arena_lo
++            && lo + len <= s_arena_hi) {
++        first = (lo - s_arena_lo) / s_arena_page;
++        last  = (lo + len - s_arena_lo + s_arena_page - 1) / s_arena_page;
++        for (i = first; i < last; i++) {
++            if (live) s_arena_live[i >> 3] |= (uint8_t)(1u << (i & 7));
++            else      s_arena_live[i >> 3] &= (uint8_t)~(1u << (i & 7));
++        }
++    }
++    pthread_mutex_unlock(&s_arena_lock);
++}
++
++/* Returns 1 if the range was inside the arena and is placeholder again,
++ * 0 if it is not the arena's to take back. The whole arena released at once
++ * is the owner giving it up: unmap it and forget it. */
++static int arena_release(void *addr, size_t len, BOOL *ok)
++{
++    int s;
++    pthread_mutex_lock(&s_arena_lock);
++    s = arena_state_locked((uintptr_t)addr, len);
++    if (s == ARENA_OUTSIDE) {
++        pthread_mutex_unlock(&s_arena_lock);
++        return 0;
++    }
++    if ((uintptr_t)addr == s_arena_lo && (uintptr_t)addr + len == s_arena_hi) {
++        *ok = munmap(addr, len) == 0;
++        free(s_arena_live);
++        s_arena_live = NULL;
++        s_arena_lo = s_arena_hi = 0;
++        pthread_mutex_unlock(&s_arena_lock);
++        return 1;
++    }
++    pthread_mutex_unlock(&s_arena_lock);
++    if (s == ARENA_MIXED && ((uintptr_t)addr < s_arena_lo
++                             || (uintptr_t)addr + len > s_arena_hi)) {
++        *ok = FALSE;
++        return 1;
++    }
++    *ok = mmap(addr, len, PROT_NONE,
++               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
++               -1, 0) != MAP_FAILED;
++    if (*ok) arena_mark(addr, len, 0);
++    return 1;
++}
++
++#if defined(__PROSPERO__)
++/* Views of direct memory, so UnmapViewOfFile can tell them from mmap. */
++#define PS5_VIEWS_MAX 128
++static struct { uintptr_t addr; size_t len; } s_ps5_views[PS5_VIEWS_MAX];
++static pthread_mutex_t s_ps5_views_lock = PTHREAD_MUTEX_INITIALIZER;
++static void ps5_view_add(void *addr, size_t len)
++{
++    int i;
++    pthread_mutex_lock(&s_ps5_views_lock);
++    for (i = 0; i < PS5_VIEWS_MAX; i++)
++        if (!s_ps5_views[i].addr) { s_ps5_views[i].addr = (uintptr_t)addr; s_ps5_views[i].len = len; break; }
++    pthread_mutex_unlock(&s_ps5_views_lock);
++}
++static size_t ps5_view_take(const void *addr)
++{
++    int i; size_t len = 0;
++    pthread_mutex_lock(&s_ps5_views_lock);
++    for (i = 0; i < PS5_VIEWS_MAX; i++)
++        if (s_ps5_views[i].addr == (uintptr_t)addr) { len = s_ps5_views[i].len; s_ps5_views[i].addr = 0; break; }
++    pthread_mutex_unlock(&s_ps5_views_lock);
++    return len;
++}
++#endif
++
+ LPVOID VirtualAlloc(LPVOID address, SIZE_T size, DWORD allocationType, DWORD protect)
+ {
+     int prot  = prot_from_page(protect);
+     int flags = MAP_PRIVATE | MAP_ANONYMOUS;
++    int arena = address ? arena_state(address, size) : ARENA_OUTSIDE;
++
++#if defined(__PROSPERO__)
++    /* [ps5 port] Address space only: a reserved range, which costs no memory. */
++    if (!address && (allocationType & MEM_RESERVE) && !(allocationType & MEM_COMMIT)) {
++        void *base = NULL;
++        int rc = ps5_vrange_reserve(size, NULL, 0x10000, &base);
++        if (rc != 0 || !base) {
++            fprintf(stderr, "[PS5] reserving %zu MB of address space failed (0x%x)\n",
++                    size >> 20, (unsigned)rc);
++            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
++            return NULL;
++        }
++        view_register(base, size);
++        return base;
++    }
++#endif
+ 
+     /* MEM_COMMIT on a region already reserved by a prior VirtualAlloc:
+-     * just adjust protection. */
+-    if ((allocationType & MEM_COMMIT) && !(allocationType & MEM_RESERVE) && address) {
++     * just adjust protection. Arena placeholder is not such a region -- it
++     * takes the fresh-mapping path below, as unmapped memory would. */
++    if ((allocationType & MEM_COMMIT) && !(allocationType & MEM_RESERVE) && address
++            && arena != ARENA_FREE && arena != ARENA_MIXED) {
+         if (mprotect(address, size, prot) == 0)
+             return address;
+         /* fall through to a fresh mapping */
+@@ -1717,9 +1896,16 @@ LPVOID VirtualAlloc(LPVOID address, SIZE_T size, DWORD allocationType, DWORD pro
+         flags |= MAP_NORESERVE;
+     }
+ 
++    if (arena == ARENA_LIVE || arena == ARENA_MIXED) {
++        SetLastError(ERROR_INVALID_ADDRESS);
++        return NULL;
++    }
++
+ #if defined(MAP_FIXED_NOREPLACE)
+     if (address) flags |= MAP_FIXED_NOREPLACE;
+ #endif
++    if (arena == ARENA_FREE)
++        flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED;
+ 
+     void *p;
+ #if defined(__APPLE__)
+@@ -1733,6 +1919,8 @@ LPVOID VirtualAlloc(LPVOID address, SIZE_T size, DWORD allocationType, DWORD pro
+         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+         return NULL;
+     }
++    if (arena == ARENA_FREE)
++        arena_mark(p, size, 1);
+     /* Remember the length: VirtualFree(MEM_RELEASE) is passed size 0 by every
+      * Win32 caller, and munmap cannot be called without one. */
+     view_register(p, size);
+@@ -1759,8 +1947,11 @@ BOOL VirtualFree(LPVOID address, SIZE_T size, DWORD freeType)
+          * silent no-op: the caller believed the address was free, the next
+          * allocation there failed, and nothing connected the two. */
+         size_t len = view_take(address);
++        BOOL ok;
+         if (size == 0) size = len;
+         if (size == 0) return FALSE;
++        if (arena_release(address, size, &ok))
++            return ok;
+         return munmap(address, size) == 0;
+     }
+     if (freeType & MEM_DECOMMIT)
+@@ -1843,6 +2034,7 @@ BOOL QueryPerformanceFrequency(PLARGE_INTEGER freq)
+     return TRUE;
+ }
+ 
++
+ /* ===================================================================== */
+ /* Misc                                                                  */
+ /* ===================================================================== */
+@@ -1867,7 +2059,22 @@ static void web_exit(UINT exitCode)
+ }
+ VOID ExitProcess(UINT exitCode) { web_exit(exitCode); }
+ #else
+-VOID ExitProcess(UINT exitCode) { exit((int)exitCode); }
++#if defined(__PROSPERO__)
++/* [ps5 port] The app ends through the system (back to the home screen) with
++ * its logs written out, not through the C library's teardown while audio and
++ * GPU threads are inside the console's drivers. Defined by the PS5 host layer
++ * (weak: a build without one still exits via the C library). */
++extern void ps5_exit_app(int code) __attribute__((weak, noreturn));
++#endif
++
++VOID ExitProcess(UINT exitCode)
++{
++#if defined(__PROSPERO__)
++    if (ps5_exit_app)
++        ps5_exit_app((int)exitCode);
++#endif
++    exit((int)exitCode);
++}
+ #endif
+ 
+ BOOL IsDebuggerPresent(void)
+@@ -2223,6 +2430,11 @@ static int anon_map_fd(const char *name)
+     int fd = shm_open(shm_name, O_CREAT | O_RDWR | O_EXCL, 0600);
+     if (fd >= 0) shm_unlink(shm_name);
+     return fd;
++#elif defined(__PROSPERO__)
++    /* [ps5 port] An anonymous shared memory object, as the FIFA Street port
++     * maps its mirrored guest memory on the PS5. */
++    (void)name;
++    return shm_open(SHM_ANON, O_RDWR | O_CREAT, 0600);
+ #else
+     return memfd_create(name ? name : "xbox_map", 0);
+ #endif
+@@ -2235,6 +2447,26 @@ HANDLE CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, DWORD protect,
+     SIZE_T size = ((SIZE_T)maxSizeHigh << 32) | maxSizeLow;
+     if (size == 0) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+ 
++#if defined(__PROSPERO__)
++    {
++        w32_object *o;
++        struct ps5_shm shm;
++        int rc = ps5_shm_create(size, &shm);
++        if (rc != 0) {
++            fprintf(stderr, "[PS5] %zu MB of direct memory for a file mapping: failed (0x%x)\n",
++                    size >> 20, (unsigned)rc);
++            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
++            return NULL;
++        }
++        (void)name;
++        o = obj_alloc(K_FILEMAP);
++        o->fd       = -1;
++        o->map_size = size;
++        o->shm      = shm;
++        o->has_shm  = 1;
++        return obj_handle(o);
++    }
++#endif
+     int fd = anon_map_fd(name);
+     if (fd < 0) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
+     if (ftruncate(fd, (off_t)size) != 0) {
+@@ -2267,6 +2499,40 @@ LPVOID MapViewOfFileEx(HANDLE mapping, DWORD access, DWORD offHigh, DWORD offLow
+     int prot   = PROT_READ | ((access != FILE_MAP_READ) ? PROT_WRITE : 0);
+     int flags  = MAP_SHARED;
+     int placeholder = 0;
++    int arena  = baseAddr ? arena_state(baseAddr, len) : ARENA_OUTSIDE;
++
++    if (arena == ARENA_LIVE || arena == ARENA_MIXED) {
++        SetLastError(ERROR_INVALID_ADDRESS);
++        return NULL;
++    }
++
++#if defined(__PROSPERO__)
++    if (o->has_shm) {
++        void *view = NULL;
++        int rc;
++        /* A fixed view goes only where it replaces our own reservation: a
++         * fixed map anywhere else would replace whatever lives there, the
++         * program's own code included. */
++        if (baseAddr && arena != ARENA_FREE) {
++            SetLastError(ERROR_INVALID_ADDRESS);
++            return NULL;
++        }
++        rc = ps5_shm_map(&o->shm, (size_t)off, len, baseAddr,
++                         PS5_SHM_READ | (access != FILE_MAP_READ ? PS5_SHM_WRITE : 0),
++                         baseAddr ? PS5_SHM_FIXED : 0, &view);
++        if (rc != 0 || !view || (baseAddr && view != baseAddr)) {
++            fprintf(stderr, "[PS5] mapping a view at %p (%zu MB) failed (0x%x)\n",
++                    baseAddr, (size_t)len >> 20, (unsigned)rc);
++            SetLastError(ERROR_INVALID_ADDRESS);
++            return NULL;
++        }
++        if (arena == ARENA_FREE)
++            arena_mark(view, len, 1);
++        view_register(view, len);
++        ps5_view_add(view, len);
++        return view;
++    }
++#endif
+ 
+     /* Win32 MapViewOfFileEx *fails* when the requested address is unavailable.
+      * Plain MAP_FIXED does the opposite: it silently unmaps whatever is there
+@@ -2274,7 +2540,10 @@ LPVOID MapViewOfFileEx(HANDLE mapping, DWORD access, DWORD offHigh, DWORD offLow
+      * addresses, so with a base the OS chose rather than one we picked, that
+      * difference is the process quietly destroying its own libraries and heap
+      * and dying somewhere unrelated a moment later. */
+-    if (baseAddr) {
++    if (arena == ARENA_FREE) {
++        /* Our own placeholder: replacing it is the point. */
++        flags |= MAP_FIXED;
++    } else if (baseAddr) {
+ #if defined(MAP_FIXED_NOREPLACE)
+         flags |= MAP_FIXED_NOREPLACE;
+ #elif defined(__APPLE__)
+@@ -2308,6 +2577,8 @@ LPVOID MapViewOfFileEx(HANDLE mapping, DWORD access, DWORD offHigh, DWORD offLow
+         SetLastError(ERROR_INVALID_ADDRESS);
+         return NULL;
+     }
++    if (arena == ARENA_FREE)
++        arena_mark(p, len, 1);
+     view_register(p, len);
+     return p;
+ }
+@@ -2320,7 +2591,19 @@ LPVOID MapViewOfFile(HANDLE mapping, DWORD access, DWORD offHigh, DWORD offLow,
+ BOOL UnmapViewOfFile(LPCVOID baseAddr)
+ {
+     size_t len = view_take(baseAddr);
++    BOOL ok;
+     if (len == 0) return FALSE;
++#if defined(__PROSPERO__)
++    if (ps5_view_take(baseAddr)) {
++        int in_arena = arena_state((void *)baseAddr, len) != ARENA_OUTSIDE;
++        ok = ps5_shm_unmap((void *)baseAddr, len, in_arena ? PS5_SHM_KEEP_RESERVED : 0) == 0;
++        if (ok && in_arena)
++            arena_mark((void *)baseAddr, len, 0);
++        return ok;
++    }
++#endif
++    if (arena_release((void *)baseAddr, len, &ok))
++        return ok;
+     return munmap((void *)baseAddr, len) == 0;
+ }
+ 
+@@ -2432,6 +2715,12 @@ BOOL GlobalMemoryStatusEx(LPMEMORYSTATUSEX b)
+         b->ullTotalPageFile = b->ullTotalPhys;
+         b->ullAvailPageFile = b->ullAvailPhys;
+     }
++#elif defined(__FreeBSD__)
++    /* [ps5 port] What a homebrew app may count on, not the console\x27s total. */
++    b->ullTotalPhys     = 2048ull << 20;
++    b->ullAvailPhys     = 1024ull << 20;
++    b->ullTotalPageFile = b->ullTotalPhys;
++    b->ullAvailPageFile = b->ullAvailPhys;
+ #else
+     struct sysinfo si;
+     if (sysinfo(&si) != 0) return FALSE;
+diff --git a/src/platform/win32_compat.h b/src/platform/win32_compat.h
+index 7f91857..4329de9 100644
+--- a/src/platform/win32_compat.h
++++ b/src/platform/win32_compat.h
+@@ -254,7 +254,11 @@ VOID  SecureZeroMemory(PVOID ptr, SIZE_T cnt);
+ unsigned int _clearfp(void);   /* clear pending FPU exception flags */
+ 
+ /* MSVC stack alloca alias. <alloca.h> provides the underlying function. */
++#if defined(__FreeBSD__)
++#include <stdlib.h>
++#else
+ #include <alloca.h>
++#endif
+ #include <sched.h>
+ #define _alloca(n) alloca(n)
+ 
+@@ -543,6 +547,7 @@ LPVOID MapViewOfFile(HANDLE mapping, DWORD access,
+ LPVOID MapViewOfFileEx(HANDLE mapping, DWORD access,
+                        DWORD offHigh, DWORD offLow, SIZE_T count, LPVOID baseAddr);
+ BOOL   UnmapViewOfFile(LPCVOID baseAddr);
++BOOL   win32_reserve_arena(void *base, size_t size);
+ #define CreateFileMapping CreateFileMappingA
+ 
+ /* ---- Aligned allocation ---------------------------------------------- */
+diff --git a/src/usb/ohci.c b/src/usb/ohci.c
+index 459c46c..6707b47 100644
+--- a/src/usb/ohci.c
++++ b/src/usb/ohci.c
+@@ -30,6 +30,11 @@
+ #  define OHCI_TRAP_WIN32 1
+ #elif defined(__aarch64__) || (defined(__x86_64__) && defined(__linux__))
+ #  define OHCI_TRAP_POSIX 1
++#elif defined(__PROSPERO__)
++/* [ps5 port] The port's own fault handler (src/mmio_posix.c) decodes OHCI
++ * register accesses through the code.bin copy (the PS5 maps code
++ * execute-only); the toolkit's POSIX decoder is not built for FreeBSD. */
++#  define OHCI_TRAP_EXTERNAL 1
+ #endif
+ 
+ #if defined(__aarch64__)
+@@ -1372,7 +1377,7 @@ void xbox_OhciInit(void)
+         if ((unsigned)s_npads > s_ndp)
+             s_ndp = (unsigned)s_npads;      /* a port for every pad */
+     }
+-#if !defined(OHCI_TRAP_WIN32) && !defined(OHCI_TRAP_POSIX)
++#if !defined(OHCI_TRAP_WIN32) && !defined(OHCI_TRAP_POSIX) && !defined(OHCI_TRAP_EXTERNAL)
+     /* No decoder for this host's instructions, so a trapped access could not
+      * be answered. Leave the aperture as plain memory -- the title then sees
+      * no controller, exactly as with RECOMP_USB unset -- and say so. */
+diff --git a/src/video/CMakeLists.txt b/src/video/CMakeLists.txt
+index 4ce6837..093c8d6 100644
+--- a/src/video/CMakeLists.txt
++++ b/src/video/CMakeLists.txt
+@@ -24,6 +24,10 @@ if(WIN32)
+ elseif(EMSCRIPTEN)
+     # The browser page draws the frames (fb_present_web.c).
+     target_sources(xbox_video PRIVATE fb_present_web.c)
++elseif(PS5)
++    # [ps5 port] No window: the game renders to the TV (vkr_ps5.c) and the
++    # framebuffer presenter entry points are quiet stubs (fb_present_ps5.c).
++    target_sources(xbox_video PRIVATE ${SSX3_PS5_PRESENT})
+ else()
+     # The framebuffer window on POSIX hosts: SDL2, on the process main thread
+     # (fb_present_sdl.c), which then also pumps the events the game

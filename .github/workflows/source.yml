@@ -1,0 +1,39 @@
+name: Source checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tracked sources
+        run: python3 tools/check_source.py
+
+      - name: Mock controller and haptics tests
+        run: |
+          clang -Ips5/src -fsanitize=address,undefined ps5/tests/dualsense_test.c -pthread -lm -o "$RUNNER_TEMP/dualsense-test"
+          "$RUNNER_TEMP/dualsense-test"
+
+      - name: Check patches against pinned upstream revisions
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/upstream-check"
+          mkdir -p "$tmp/port" "$tmp/toolkit"
+          git init -q "$tmp/port"
+          git -C "$tmp/port" fetch -q --depth 1 https://github.com/koenhendriks/SSX3-recomp.git 78dcadfff0415e29c639bfedc5b671e2324e9a32
+          git -C "$tmp/port" archive FETCH_HEAD | tar -x -C "$tmp/port"
+          git init -q "$tmp/toolkit"
+          git -C "$tmp/toolkit" fetch -q --depth 1 https://github.com/sp00nznet/xboxrecomp.git 37b61d589168adee3680fabd51805ee81427bf07
+          git -C "$tmp/toolkit" archive FETCH_HEAD | tar -x -C "$tmp/toolkit"
+          git -C "$tmp/toolkit" apply "$tmp/port/patches/xboxrecomp-local.patch"
+          git -C "$tmp/toolkit" apply "$GITHUB_WORKSPACE/patches/toolkit.patch"
+          git -C "$tmp/port" apply "$GITHUB_WORKSPACE/patches/port.patch"
