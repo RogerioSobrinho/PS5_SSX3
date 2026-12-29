@@ -127,6 +127,8 @@ for asset in icon0.png pic0.dds; do
 done
 [[ -d "$port/ps5/assets/hd-textures" ]] && cp -r "$port/ps5/assets/hd-textures" "$app/hd-textures"
 mkdir -p "$app/GameData"
+mkdir -p "$app/licenses"
+cp "$port/ps5/assets/DejaVu.txt" "$app/licenses/DejaVu.txt"
 cat > "$app/GameData/PUT GAME FILES HERE.txt" <<'EOF'
 For first-run setup, put your European original Xbox SSX 3 ISO in
 /data/SSX3/ or at the root of a USB drive and launch SSX 3.

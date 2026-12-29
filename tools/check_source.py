@@ -17,6 +17,7 @@ ps5/src/apu_ps5.c ps5/src/ds_pcm.h ps5/src/ds_trigger.h ps5/src/dualsense_ps5.c
 ps5/src/fb_present_ps5.c ps5/src/input_ps5.c ps5/src/ps5_libc_compat.c
 ps5/src/ps5_setup.c ps5/src/vkr_ps5.c ps5/tests/dualsense_test.c ps5/tests/pcm_test.h
 ps5/src/disc_install.c ps5/src/disc_menu.c ps5/tests/disc_test.c
+ps5/tools/make_setup_ui.py licenses/DejaVu.txt
 ps5/tools/gen_ps5_buttons.py ps5/tools/gen_vk_loader.py ps5/tools/make_code_bin.py ps5/tools/make_placeholder_art.py
 ps5/tools/png_to_side_header.py ps5/tools/ps5_package.sh
 store/setup.example.json tools/check_disc.py tools/check_source.py

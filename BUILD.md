@@ -4,6 +4,9 @@ Use a dedicated Linux environment. The build translates your own European Xbox e
 
 ## Prerequisites
 
+- Python 3 with Pillow 13 and the DejaVu Sans regular and bold fonts for the
+  first-run screens. The build generates the backdrop and glyphs privately.
+
 - A legally obtained, extracted European SSX 3 disc for the **original Xbox**. The root must contain `default.xbe` and the complete `data/` directory. Other platforms, NTSC-U and modified executables are unsupported. No disc files are supplied.
 - Git, Bash, tar, CMake 3.20+, Ninja, Python 3.10+, Capstone 5, Clang/LLD 18, `llvm-nm`, `glslc` and the dependencies of the external tools below. Make sure `llvm-nm` is on `PATH`.
 - A prepared [ps5-plume-triangle](https://github.com/Nazky/ps5-plume-triangle) checkout. Reference revision: `d54d9adb084bc038023ec4d8bbd8a4ba23f5880d`. Follow its build instructions for the native dependencies, SDK, RADV, application CRT and host tools. Verify that your SDK wrappers select LLVM 18. The local packaging step expects the external environment's `runtime/libc.prx`; supply only files you are authorized to use. No SDK, system library or toolchain is bundled here.
