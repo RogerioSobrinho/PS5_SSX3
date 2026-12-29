@@ -34,7 +34,7 @@ static const char install_dir[]=SSX3_STORAGE "/GameData";
 
 static void trace(const char *message, int value)
 {
-    fprintf(stderr,"[Setup 0.2.2] %s: %d\n",message,value);
+    fprintf(stderr,"[Setup 0.2.3] %s: %d\n",message,value);
     (fflush)(stderr);
 }
 
@@ -121,7 +121,7 @@ static void background(const char *title,const char *subtitle)
     text(110,280,TITLE,white,1050,title);
     text(112,344,BODY,muted,1090,subtitle);
     box(112,897,1696,2,0,edge);
-    text(1536,968,LABEL,muted,1820,"SSX 3   /   0.2.2");
+    text(1536,968,LABEL,muted,1820,"SSX 3   /   0.2.3");
 }
 
 static void location(int y,int drive,int found,const char *label,const char *where)

@@ -15,6 +15,16 @@ static const struct { const char *name; uint32_t size, crc; } files[] = {
 #define COUNT (sizeof files / sizeof files[0])
 #define BLOCK (1024 * 1024)
 
+/* The console's sandbox accepts only the widest mode (see reUndr 2's working
+ * extractor, which creates folders with 0777). A narrower mode is refused. */
+static char s_error[192];
+
+static const char *failed(const char *what, const char *path)
+{
+    snprintf(s_error, sizeof s_error, "%s (%s, errno %d)", what, path, errno);
+    return s_error;
+}
+
 static uint32_t crc_table[256];
 
 static void init_crc(void)
@@ -114,11 +124,11 @@ static const char *copy_file(xiso *iso, xiso_entry *entry, size_t i,
     for (char *p = path + strlen(stage) + 1; *p; p++) {
         if (*p != '/') continue;
         *p = 0;
-        if (mkdir(path, 0755) && errno != EEXIST) return "Cannot create folders";
+        if (mkdir(path, 0777) && errno != EEXIST) { *p = '/'; return failed("Cannot create folders", path); }
         *p = '/';
     }
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
-    if (fd < 0) return "Cannot create file";
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd < 0) return failed("Cannot create file", path);
     const char *error = NULL;
     uint32_t crc = ~0u;
     for (uint64_t pos = 0; pos < entry->size;) {
@@ -169,9 +179,9 @@ const char *disc_install(const char *image, const char *dir, int (*progress)(int
         if (n == 100) goto out;
         snprintf(stage, sizeof stage, "%s.install-%d", dir, n);
         snprintf(backup, sizeof backup, "%s.previous-%d", dir, n);
-        if (!lstat(backup, &st) || errno != ENOENT) continue;
-        if (!mkdir(stage, 0755)) break;
-        if (errno != EEXIST) goto out;
+        if (!stat(backup, &st) || errno != ENOENT) continue;
+        if (!mkdir(stage, 0777)) break;
+        if (errno != EEXIST) { error = failed("Cannot write to install folder", stage); goto out; }
     }
     for (size_t i = 0; i < COUNT; i++) {
         error = copy_file(iso, &entries[i], i, stage, buf, &done, total, progress);
