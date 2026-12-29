@@ -20,10 +20,12 @@ artwork. **Bring your own disc.**
 
 ## Status
 
-**Source-only; no public release has been published yet.** Private development
-builds have run on hardware in Snow Jam and Metro City at 3840 × 2160 and
-60 fps. The public source configuration excludes the development artwork and HD
-texture pack, so that configuration still needs its own test on a console.
+**Public test build: [`v0.1.0-test1`](https://github.com/RogerioSobrinho/PS5_SSX3/releases/tag/v0.1.0-test1).**
+Private development builds have run on hardware in Snow Jam and Metro City at
+3840 × 2160 and 60 fps. The public source configuration and its packaged test
+build use original placeholder art and exclude the HD texture pack, so they
+still need their own test on a console. The test build is published before any
+RecompStore submission.
 
 | Area | State |
 | --- | --- |
@@ -35,16 +37,20 @@ texture pack, so that configuration still needs its own test on a console.
 | Saves and system | `/data/SSX3/save-local/` and `/data/SSX3/system-local/` |
 | Logs and cache | `/data/SSX3/logs/` and `/data/SSX3/radv-shader-cache/` |
 | HD textures | Optional player-supplied pack in `hd-textures/`; none is included |
-| Public build art | No icon or background is included; some launchers need your own compatible icon |
+| Public build art | Original placeholder `icon0.png` and `pic0.png` made for this port; no game artwork |
 
-Advanced haptics and adaptive triggers are experimental and still being tuned on
-hardware. A locally built executable is private; see [Build](#build).
+Advanced haptics and adaptive triggers are experimental and still being tested
+on hardware. The public test build has not yet been tested on a console. A
+locally built executable is private; see [Build](#build).
 
 ## Install
 
-Official release packages, when published, are attached to GitHub Releases.
-Each zip contains the `PPSA92049` folder with the port and no game files. You
-can also build that folder yourself from source; see [Build](#build).
+Official release packages are attached to
+[GitHub Releases](https://github.com/RogerioSobrinho/PS5_SSX3/releases). The
+current public test build is `PPSA92049.zip`; it contains the `PPSA92049`
+folder with the port, original placeholder art, licence files and no game
+files. You can also build that folder yourself from source; see
+[Build](#build).
 
 **What the console needs**
 
@@ -65,6 +71,8 @@ Copy the app folder to `/data/homebrew/PPSA92049/` so that it looks like this:
   code.bin
   sce_module/libc.prx
   sce_sys/param.json
+  sce_sys/icon0.png
+  sce_sys/pic0.png
   GameData/
     default.xbe
     data/
@@ -77,11 +85,16 @@ source folder first:
 python3 tools/check_disc.py "$HOME/discs/SSX3"
 ```
 
-`PPSA92049` is a provisional local title identifier. The public output has no
-`sce_sys/icon0.png` or `sce_sys/pic0.dds` / `pic1.dds`; if your launcher
-requires artwork, add your own compatible icon or background before registering
-the title. Check `/data/shadowmount/debug.log` when using ShadowMountPlus if the
-title does not appear on the home screen.
+`PPSA92049` is a provisional local title identifier. The release zip includes
+original placeholder `sce_sys/icon0.png` and `sce_sys/pic0.png` made for this
+port; they contain no game artwork and can be replaced with your own compatible
+art. If using ShadowMountPlus and the title does not appear on the home screen,
+check `/data/shadowmount/debug.log`.
+
+This build expects the extracted disc layout under `GameData/`; it does not
+read an ISO image directly and does not prompt for one. A RecompStore listing
+(and store-assisted disc-image extraction like Def Jam's) has not been
+submitted or tested yet.
 
 **First start**
 
@@ -170,16 +183,31 @@ undergoing console testing.
 
 ## HD textures (optional)
 
-No HD texture pack and no PlayStation button-prompt atlas are included. At
-startup the runtime looks for a pack in
+No HD texture pack and no PlayStation button-prompt atlas are included in the
+repository or release zip. The DDS files are Bl4ckH4nd's work and derived from
+the game's textures, so they are not covered by this project's GPL licence and
+are not redistributed here. At startup the runtime looks for a pack in
 `/data/homebrew/PPSA92049/hd-textures/` containing `ssx3_map.txt` and the `.dds`
 files it names. If no pack is present, the game uses its own textures and the
-log contains `[HDTEX] no texture packs: the game's own textures`.
-
-Private visual testing used Bl4ckH4nd's PS2 texture pack (see
-[credits](CREDITS.md)); no pack or modified game texture is redistributed here.
-Supply only files you are entitled to use. Clearing
+log contains `[HDTEX] no texture packs: the game's own textures`. Clearing
 `/data/SSX3/radv-shader-cache/` is safe; the game recreates it.
+
+The runtime reads only BC7 DDS files (DX10 header, DXGI format 98/99) listed in
+`ssx3_map.txt`. The pack used for private visual testing is
+[Bl4ckH4nd's PS2 HD texture pack](https://gbatemp.net/threads/my-ps2-packs.621422/)
+as paired for Xbox in [SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp).
+To use it:
+
+1. Download [SSX3-recomp](https://github.com/koenhendriks/SSX3-recomp/releases/latest)
+   (`SSX3-recomp.zip` includes its `hd-textures/` folder).
+2. Extract `SSX3-recomp/hd-textures/` into
+   `/data/homebrew/PPSA92049/hd-textures/`, keeping `ssx3_map.txt` and the
+   `.dds` files together.
+3. Start the game. The log reports the loaded pack; only textures listed in the
+   map are replaced, and unmatched textures keep the Xbox originals.
+
+Supply only files you are entitled to use. That upstream pack does not include
+the adapted PlayStation button-prompt atlas, so prompts remain the Xbox set.
 
 ## Build
 
@@ -247,9 +275,12 @@ workflow also applies the patches against the pinned upstream revisions.
   verifies the SHA-256 of `default.xbe` and CRC-32 and size for four key files;
   it does not prove every remaining disc file is intact.
 - The public source build has not been tested on a console. Its title ID
-  `PPSA92049` is provisional and it has no launcher artwork.
+  `PPSA92049` is provisional; the test release includes original placeholder
+  art in place of the private development artwork.
 - There is no RecompStore listing yet. Selecting a disc in a store or setup
-  helper only copies files; it cannot compile this port on the console.
+  helper is not available for this title yet; the store cannot compile this
+  port on the console. The `store/setup.example.json` fragment is integration
+  reference only and has not been tested with the store.
 - Advanced haptic and trigger behaviour is still being validated on hardware.
   Some material names outside the snow surface groups remain unconfirmed.
 - Session logs may contain local paths and are meant for troubleshooting. Do
