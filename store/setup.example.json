@@ -1,5 +1,6 @@
 {
   "setup": {
+    "dataDir": "/data/homebrew/PPSA92049",
     "slots": [
       {
         "key": "pal",
@@ -7,6 +8,7 @@
         "kind": "iso",
         "to": "GameData",
         "ready": "default.xbe",
+        "required": true,
         "only": ["default.xbe", "data"],
         "files": [
           {"path": "default.xbe", "size": 3428352, "crc32": "7f508056"},
