@@ -166,7 +166,7 @@ static int ensure_display(VkrContext *c)
     memset(&si, 0, sizeof si);
     si.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
     si.surface = s_surface;
-    si.minImageCount = 2;
+    si.minImageCount = 2;   /* double-buffer: the single-fence present path assumes 2 */
     si.imageFormat = s_fmt;
     si.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     si.imageExtent = s_ext;
@@ -304,7 +304,7 @@ static int recreate_swapchain(void)
     memset(&si, 0, sizeof si);
     si.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
     si.surface = s_surface;
-    si.minImageCount = 2;
+    si.minImageCount = 2;   /* double-buffer: the single-fence present path assumes 2 */
     si.imageFormat = s_fmt;
     si.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     si.imageExtent = s_ext;
@@ -441,9 +441,8 @@ static double now_sec(void)
 }
 
 #define PRESENT_LOG_S    5.0
-#define PRESENT_TRACE_MAX 600           /* ~50 min at 5 s, then stop (bounded log) */
 static int      s_trace = -1;
-static unsigned s_trace_lines;
+static unsigned s_over20, s_over33;
 static double   s_p_last, s_p_t0, s_p_sum, s_p_worst;
 static unsigned s_p_n;
 static double   s_mem_sum, s_acquire_sum, s_submit_sum, s_present_sum, s_fence_sum;
@@ -458,6 +457,8 @@ static void present_measure(double t)
         double dt = t - s_p_last;
         int b;
         s_p_sum += dt;
+        if (dt > 0.020) s_over20++;
+        if (dt > 1.0 / 30.0) s_over33++;
         if (dt > s_p_worst) s_p_worst = dt;
         b = (int)(dt * 4000.0);
         if (b < 0) b = 0;
@@ -476,14 +477,12 @@ static void present_measure(double t)
                 break;
             }
         fprintf(stderr,
-                "[VKPERF] %.0f FPS cadence (1%% low %.1f, worst %.1f ms) | fence %.2f, memcpy %.2f, acquire %.2f, submit %.2f, present %.2f ms\n",
+                "[VKPERF] %.0f FPS cadence (1%% low %.1f, worst %.1f ms) | fence %.2f, memcpy %.2f, acquire %.2f, submit %.2f, present %.2f ms | frames=%u over20=%u over33=%u\n",
                 1.0 / (s_p_sum / s_p_n), 1000.0 / p99, s_p_worst * 1000.0,
                 s_fence_sum / s_p_n * 1000.0, s_mem_sum / s_p_n * 1000.0,
                 s_acquire_sum / s_p_n * 1000.0, s_submit_sum / s_p_n * 1000.0,
-                s_present_sum / s_p_n * 1000.0);
-        s_trace_lines++;
-        if (s_trace_lines >= PRESENT_TRACE_MAX)
-            s_trace = 0;
+                s_present_sum / s_p_n * 1000.0, s_p_n, s_over20, s_over33);
+        s_over20 = s_over33 = 0;
         s_p_t0 = t;
         s_p_sum = s_p_worst = 0.0;
         s_p_n = 0;
@@ -710,9 +709,19 @@ int vkr_ps5_present_image(VkrContext *c, VkImage img, uint32_t w, uint32_t h)
     blit.dstOffsets[1].x = (int32_t)s_ext.width;
     blit.dstOffsets[1].y = (int32_t)s_ext.height;
     blit.dstOffsets[1].z = 1;
-    vkCmdBlitImage(s_cmd, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                   s_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
-                   VK_FILTER_LINEAR);
+    if (w == s_ext.width && h == s_ext.height && s_fmt == VK_FORMAT_B8G8R8A8_UNORM) {
+        /* The flip slot is BGRA8 UNORM. No resampling on a 1:1 display. */
+        VkImageCopy copy = {0};
+        copy.srcSubresource = blit.srcSubresource;
+        copy.dstSubresource = blit.dstSubresource;
+        copy.extent = (VkExtent3D){w,h,1};
+        vkCmdCopyImage(s_cmd, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       s_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    } else {
+        vkCmdBlitImage(s_cmd, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       s_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                       VK_FILTER_LINEAR);
+    }
     if (s_show_fps) {
         /* The overlay write must wait for the blit's write to the same image. */
         image_barrier(s_cmd, s_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,

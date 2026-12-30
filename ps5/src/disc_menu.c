@@ -325,5 +325,13 @@ int ps5_disc_setup(void)
     trace("Game files ready",1);
     free(pixels);
     pixels=NULL;
+    /* The game reuses the live setup renderer. A temporary quality probe
+     * would replace the PS5 loader's instance and then destroy it before
+     * the first game draw resolves vkCmdSetViewport. */
+    if (setenv("RECOMP_AUTO_QUALITY","0",1) != 0) {
+        trace("Cannot disable Vulkan probe",errno);
+        return 0;
+    }
+    trace("Reusing installer Vulkan context; skipping quality probe",1);
     return 1;
 }

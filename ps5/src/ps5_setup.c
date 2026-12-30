@@ -249,29 +249,55 @@ void ps5_setup(void)
     setenv("RECOMP_KEYBOARD", "0", 1);       /* no keyboard on the console */
     /* Keep a bounded cadence summary for acceptance runs. Detailed traces
      * and the on-screen counter are opt-in and independent. */
-    int fps=0, diagnostics=0, cadence=1;
+    int fps=0, diagnostics=0, cadence=1, msaa=2, profile=1;
+    int precision=1, fastpoll=1, quantum=2, deep=0;
+    int drawdist=0, shadow=8;   /* drawdist 0 = the proven 1.5x default */
     FILE *options=fopen("/data/SSX3/ps5.ini","r");
     if (options) {
         char line[96], key[32];
         int v;
         while (fgets(line,sizeof line,options)) {
-            if (sscanf(line,"%31[a-z]=%4d",key,&v)!=2 || (v!=0 && v!=1)) continue;
+            if (sscanf(line,"%31[a-z]=%4d",key,&v)!=2) continue;
+            if (!strcmp(key,"msaa") && (v==0 || v==2 || v==4)) msaa=v;
+            if (!strcmp(key,"quantum") && (v==2 || v==4)) quantum=v;
+            if (!strcmp(key,"drawdist") && (v==1 || v==2)) drawdist=v;
+            if (!strcmp(key,"shadow") && (v==1 || v==4 || v==8)) shadow=v;
+            if (v!=0 && v!=1) continue;
             if (!strcmp(key,"fps")) fps=v;
             if (!strcmp(key,"diagnostics")) diagnostics=v;
             if (!strcmp(key,"cadence")) cadence=v;
+            if (!strcmp(key,"profile")) profile=v;
+            if (!strcmp(key,"precision")) precision=v;
+            if (!strcmp(key,"fastpoll")) fastpoll=v;
+            if (!strcmp(key,"deep")) deep=v;
         }
         fclose(options);
     }
+    setenv("RECOMP_MSAA",msaa==4?"4":msaa==2?"2":"0",1);
+    setenv("RECOMP_DRAW_DIST",drawdist==2?"2":drawdist==1?"1":"1.5",1);
+    setenv("RECOMP_SHADOW_RES",shadow==8?"8":shadow==4?"4":"1",1);
+    setenv("RECOMP_FRAME_PRECISION",precision?"1":"0",1);
+    setenv("RECOMP_GUEST_FAST_POLL",fastpoll?"1":"0",1);
+    setenv("RECOMP_GUEST_QUANTUM",quantum==2?"2":"4",1);
     setenv("RECOMP_FPS_OVERLAY",fps?"1":"0",1);
     setenv("RECOMP_PRESENT_TRACE",cadence?"1":"0",1);
     setenv("RECOMP_LOG_LEVEL",diagnostics?"debug":"info",1);
-    if (diagnostics) {
+    if (profile || diagnostics) {
         setenv("RECOMP_VKR_GPUPROF","14",1);
         setenv("RECOMP_VKR_GPUPROF_FRAME","1",1);
         setenv("RECOMP_FRAMETIMER_STATS","1",1);
-        setenv("RECOMP_DS_TRACE","1",1);
     }
-    fprintf(stderr,"[PS5] local build fps=%d diagnostics=%d cadence=%d\n",fps,diagnostics,cadence);
+    if (deep) {
+        /* Where the render thread's time goes (decode+upload vs draw vs flip)
+         * and who holds the guest CPU long enough to stall a frame. */
+        setenv("RECOMP_VKR_STATS","1",1);
+        setenv("RECOMP_GUEST_CPU_TRACE","2",1);
+        setenv("RECOMP_FRAME_STATS","1",1);
+    }
+    if (diagnostics) setenv("RECOMP_DS_TRACE","1",1);
+    fprintf(stderr,"[PS5] perf-rc10 drawdist=%d shadow=%d precision=%d fastpoll=%d quantum=%d deep=%d msaa=%d fps=%d diagnostics=%d cadence=%d profile=%d\n",
+            drawdist,shadow,precision,fastpoll,quantum,deep,
+            msaa,fps,diagnostics,cadence,profile || diagnostics);
     {
         /* The MMIO trap reads instructions from code.bin (code is execute-only
          * on the PS5). */

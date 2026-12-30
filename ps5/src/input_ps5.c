@@ -9,6 +9,7 @@
 #include "xinput_xbox.h"   /* XBOX_INPUT_STATE, XBOX_GAMEPAD_*, WORD/BYTE/... */
 
 #include <stdint.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -57,10 +58,40 @@ enum {
 #define XBOX_GAMEPAD_RIGHT_SHOULDER 0x0200
 
 /* One controller slot (Xbox port 0-3). */
-typedef struct { int32_t user, handle; } Pad;
+typedef struct { int32_t user; atomic_int handle; atomic_uint failures; } Pad;
 
 static Pad s_pads[XBOX_MAX_CONTROLLERS];
-static int  s_blocked;
+static atomic_int s_blocked;
+static atomic_uint game_reads, game_changes;
+extern uint32_t xbox_TickCountMs(void);
+extern void ssx3_DsRebind(int32_t);
+
+/* Host polling continues even when the guest stops requesting input. */
+static int read_pad(unsigned port, PadData *d)
+{
+    Pad *pad = &s_pads[port];
+    int h = pad->handle;
+    if (h < 0) return 0;
+    int rc = scePadReadState(h, d);
+    if (!rc) {
+        unsigned n = atomic_exchange(&pad->failures, 0);
+        if (n) fprintf(stderr, "[PAD] P%u recovered after %u errors\n", port+1, n);
+        return 1;
+    }
+    unsigned n = atomic_fetch_add(&pad->failures, 1) + 1;
+    if (n == 1)
+        fprintf(stderr, "[PAD] P%u read failed rc=0x%x\n", port+1, (unsigned)rc);
+    if (n == 4 || n % 80 == 0) {
+        int next = scePadGetHandle(pad->user, 0, 0);
+        if (next < 0) next = scePadOpen(pad->user, 0, 0, NULL);
+        fprintf(stderr, "[PAD] P%u retry errors=%u handle=%d -> %d\n", port+1,n,h,next);
+        if (next >= 0 && next != h && atomic_compare_exchange_strong(&pad->handle,&h,next)) {
+            scePadSetVibrationMode(next, 2);
+            if (!port) ssx3_DsRebind(next);
+        }
+    }
+    return 0;
+}
 static int  s_initialized;
 
 /* 0..255 with 128 at rest -> a symmetric -32767..32767 axis. Symmetric so the
@@ -205,12 +236,21 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
         return ERROR_DEVICE_NOT_CONNECTED;
 
     memset(&d, 0, sizeof d);
-    int ok = scePadReadState(s_pads[dwPort].handle, &d) == 0;
+    int ok = read_pad(dwPort, &d);
     if (!dwPort) {
         extern void ssx3_DsConnected(int);
         ssx3_DsConnected(ok);
     }
-    if (!ok) return ERROR_DEVICE_NOT_CONNECTED;
+    if (!ok) {
+        memset(pState, 0, sizeof *pState);
+        /* Keep an already-open guest port pollable during a read failure. */
+        return ERROR_SUCCESS;
+    }
+    if (!dwPort) {
+        static atomic_uint prev;
+        ++game_reads;
+        if (atomic_exchange(&prev, d.buttons) != d.buttons) ++game_changes;
+    }
 
     {
         /* Startup diagnostic only; no recurring button logs in a race. */
@@ -260,7 +300,8 @@ DWORD xbox_InputGetCapabilities(DWORD dwPort, DWORD dwFlags, XBOX_INPUT_CAPABILI
 
 void xbox_InputSetBlocked(int on)
 {
-    s_blocked = on;
+    if (atomic_exchange(&s_blocked, on) != on)
+        fprintf(stderr, "[PAD] guest blocked=%d\n", on);
 }
 
 /* Every host pad's buttons in XInput bits, for a host-side menu. */
@@ -269,13 +310,14 @@ unsigned xbox_InputHostButtons(void)
     PadData d;
     unsigned w = 0, p;
 
-    if (s_blocked)
-        return 0;
+    /* Only the guest is blocked. The settings menu must see its exit keys. */
+    static uint32_t last, prev, changes;
     for (p = 0; p < XBOX_MAX_CONTROLLERS; p++) {
         uint32_t b;
-        if (s_pads[p].handle < 0 || scePadReadState(s_pads[p].handle, &d) != 0)
+        if (!read_pad(p, &d))
             continue;
         b = d.buttons;
+        if (!p && prev != b) { prev = b; ++changes; }
         if (b & PAD_UP)       w |= XBOX_GAMEPAD_DPAD_UP;
         if (b & PAD_DOWN)     w |= XBOX_GAMEPAD_DPAD_DOWN;
         if (b & PAD_LEFT)     w |= XBOX_GAMEPAD_DPAD_LEFT;
@@ -286,6 +328,14 @@ unsigned xbox_InputHostButtons(void)
         if (b & PAD_SQUARE)   w |= XBOX_GAMEPAD_B | XBOX_GAMEPAD_X;
         if (b & PAD_CIRCLE)   w |= XBOX_GAMEPAD_LEFT_SHOULDER | XBOX_GAMEPAD_RIGHT_SHOULDER;
         if (b & PAD_TRIANGLE) w |= XBOX_GAMEPAD_Y;
+    }
+    uint32_t now = xbox_TickCountMs();
+    if (now-last >= 5000) {
+        last = now;
+        fprintf(stderr, "[PAD] t=%u P1 guest_reads=%u button_changes=%u host_changes=%u blocked=%d errors=%u\n",
+                now, atomic_exchange(&game_reads,0), atomic_exchange(&game_changes,0),
+                changes, atomic_load(&s_blocked), atomic_load(&s_pads[0].failures));
+        changes = 0;
     }
     return w;
 }

@@ -20,9 +20,10 @@ artwork. **Bring your own disc.**
 
 ## Status
 
-**Latest release: [`v0.2.1`](https://github.com/RogerioSobrinho/PS5_SSX3/releases/tag/v0.2.1).**
-The new [first-run installer](#install) passed extraction tests on Linux.
-PS5 testing of the installer, USB access and launch after extraction is pending.
+**Latest release: [`v0.2.4`](https://github.com/RogerioSobrinho/PS5_SSX3/releases/tag/v0.2.4).**
+This release adds 8× sharper rider shadows, sub-millisecond frame-timer pacing,
+faster guest-CPU wakeup, persistent pipeline caching and DualSense rebind
+recovery on top of the [first-run installer](#install).
 
 The port has been confirmed on a jailbroken PS5 at 3840 × 2160 and 60 fps, with
 the home-screen artwork, the 4:3 menu side-bar art, DualSense input and the
@@ -33,7 +34,7 @@ excludes the HD texture pack.
 | Area | State |
 | --- | --- |
 | Game data | A complete European original Xbox rip (`default.xbe` and `data/`) in `GameData/`. `tools/check_disc.py` checks the tested revision before building; no disc file is supplied here. |
-| Picture | 3840 × 2160 target at 60 fps, Vulkan on RADV, 4× MSAA, 4× rider shadows and 1.5× draw distance |
+| Picture | 3840 × 2160 target at 60 fps, Vulkan on RADV, 2× MSAA, 8× rider shadows and 1.5× draw distance |
 | Audio | Stereo output at 48 kHz through the PS5 audio service, with the game's emulated Xbox APU |
 | Controller | DualSense input mapped to the game's Xbox controls, including analog sticks, triggers, d-pad and buttons |
 | Feedback | Player-one waveform haptics with conventional rumble fallback, Light Bar, adaptive triggers, landings, rails, boost, rider contact, obstacles, surface changes and nearby avalanches |
@@ -128,16 +129,17 @@ reported in the log.
 
 ## Controls
 
-Controller input is fixed to the game's original Xbox controls:
+Controller input uses the game's PlayStation 2-style layout, mapped onto the
+original Xbox controls:
 
 | DualSense | Xbox control |
 | --- | --- |
-| Cross | A |
-| Circle | B |
-| Square | X |
-| Triangle | Y |
-| L1 / R1 | Left / right shoulder (Black / White) |
-| L2 / R2 | Left / right trigger |
+| Cross | A (jump) |
+| Square | B + X (boost and tweak) |
+| Circle | Left + right shoulder (handplant) |
+| Triangle | Y (cancel / tweak) |
+| L1 or L2 | Left trigger (analog L2) |
+| R1 or R2 | Right trigger (analog R2) |
 | Options | Start |
 | Touchpad click | Back |
 | L3 / R3 | Left / right stick click |
@@ -166,13 +168,22 @@ and invalid lines are ignored.
 
 ### `ps5.ini`
 
-The example is in [`examples/ps5.ini`](examples/ps5.ini). Values are `0` or `1`.
+The example is in [`examples/ps5.ini`](examples/ps5.ini). Switch values are
+`0` or `1` unless noted.
 
 | Key | Default | Effect |
 | --- | --- | --- |
 | `fps` | `0` | `1` shows the on-screen frame counter |
 | `diagnostics` | `0` | `1` enables detailed GPU, frame-timing, clock and controller traces in the log; this adds overhead |
 | `cadence` | `1` | `1` keeps the periodic performance summary in the log; `0` disables it |
+| `profile` | `1` | `1` keeps GPU and frame-timer measurements in the log; `0` disables them |
+| `msaa` | `2` | MSAA samples: `0`, `2` or `4`; `2` is the tested setting at 4K |
+| `shadow` | `8` | Rider shadow-map scale: `1`, `4` or `8`; `8` gives the sharpest shadows |
+| `precision` | `1` | `1` aligns the frame timer to the vblank grid with sub-millisecond accuracy; `0` uses the coarser millisecond timer |
+| `fastpoll` | `1` | `1` polls the guest-CPU scheduler every 1 ms instead of 2 ms for quicker wakeup |
+| `quantum` | `2` | Guest-CPU timeslice in milliseconds: `2` or `4` |
+| `deep` | `0` | `1` writes detailed renderer and guest-CPU traces for diagnostics; this adds overhead |
+| `drawdist` | unset (1.5×) | `1` selects the original view distance, `2` widens it; omit it for the tested 1.5× distance |
 
 ### `dualsense.ini`
 
@@ -257,9 +268,11 @@ the same public source and contain no disc image or game assets.
 What the console port adds:
 
 - **Vulkan with no loader.** RADV is linked into the title. Presentation uses a
-  direct GPU blit, with 4K output, resolution scaling, a persistent validated
-  pipeline cache, recovery from swapchain or device loss, and original
-  placeholder art in the 4:3 menu pillarbox bars.
+  direct GPU blit with a direct MSAA resolve, 4K output, resolution scaling, a
+  persistent validated pipeline cache, recovery from swapchain or device loss,
+  and original placeholder art in the 4:3 menu pillarbox bars.
+- **Frame pacing.** Sub-millisecond frame-timer alignment, a faster guest-CPU
+  scheduler poll and a bounded guest-CPU quantum keep frame delivery steady.
 - **Native audio.** Stereo output at 48 kHz through `SceAudioOut`, with a ring
   buffer, fade and preroll, reopen backoff and a dedicated output worker.
 - **Native input and feedback.** DualSense input through `scePad`, mapped to

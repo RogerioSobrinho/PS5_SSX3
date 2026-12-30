@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 91b37ec..14a0007 100644
+index 91b37ec..20fbbe4 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -65,6 +65,14 @@ set(XBOXRECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../xboxrecomp" CACHE PATH
@@ -84,7 +84,7 @@ index 91b37ec..14a0007 100644
      target_include_directories(ach_test PRIVATE ${CMAKE_BINARY_DIR} src ${XBOXRECOMP_DIR}/src)
      target_link_libraries(ach_test PRIVATE rl_achievements platform)
 diff --git a/src/main.c b/src/main.c
-index 36a2849..c1ca5ae 100644
+index 36a2849..dbff55d 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -301,7 +301,7 @@ static int dump_for(int argc, char **argv)
@@ -117,7 +117,8 @@ index 36a2849..c1ca5ae 100644
      _exit(128 + sig);
  }
  
-@@ -1501,4 +1508,8 @@
+@@ -1500,6 +1507,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
+ 
      /* Step 1: Load XBE */
      {
 +#ifdef __FreeBSD__
@@ -126,6 +127,7 @@ index 36a2849..c1ca5ae 100644
 +#endif
          char tried[2200], msg[2600];
          if (!find_game_dir(tried, sizeof tried)) {
+             snprintf(msg, sizeof msg,
 @@ -1918,6 +1929,10 @@ int main(int argc, char **argv)
  #if defined(__EMSCRIPTEN__)
      web_setup();
@@ -451,7 +453,7 @@ index dd7b3ca..a10808c 100644
  target_include_directories(vkr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${VKR_GEN}")
  target_link_libraries(vkr PUBLIC Vulkan::Vulkan)
 diff --git a/src/vk/vkr.c b/src/vk/vkr.c
-index 799f05e..97c6beb 100644
+index 799f05e..cc68642 100644
 --- a/src/vk/vkr.c
 +++ b/src/vk/vkr.c
 @@ -6,6 +6,7 @@
@@ -470,7 +472,18 @@ index 799f05e..97c6beb 100644
  #ifdef _WIN32
  #include <windows.h>
  #include <vulkan/vulkan_win32.h>
-@@ -99,6 +101,9 @@ typedef struct {
+@@ -70,6 +72,10 @@ static double vkr_now_ms(void)
+ #define VKR_XFRAMES 4
+ #define VKR_SPEC_WORDS 39               /* xbox.frag SPEC + S0..S37 */
+ #define VKR_PIPE_INDEX 8192
++#define PS5_WARM_MAX 192
++typedef struct {
++    uint32_t words[8 + VKR_SPEC_WORDS], hash;
++} WarmKey;
+ enum { PJ_QUEUED, PJ_BUILDING, PJ_DONE };   /* PipeEntry.state */
+ 
+ struct VkrTex {
+@@ -99,6 +105,9 @@ typedef struct {
      uint8_t *rbh_map;
      int rbh_noncoherent;
      uint32_t rbh_w, rbh_h;          /* its size, taken at submit */
@@ -480,16 +493,19 @@ index 799f05e..97c6beb 100644
      int busy;                       /* submitted, read-back not released yet */
      /* RECOMP_VKR_GPUPROF: a timestamp after every draw of the frame */
      VkQueryPool qp;
-@@ -180,6 +185,8 @@ struct VkrContext {
+@@ -180,6 +189,11 @@ struct VkrContext {
      VkInstance inst;
      VkPhysicalDevice phys;
      VkDevice dev;
 +    VkPipelineCache cache;          /* [ps5] persistent pipeline cache */
 +    pthread_mutex_t cache_lock;     /* guards cache (creation vs the save thread) */
++    WarmKey learned[PS5_WARM_MAX];
++    unsigned learned_count, saved_count;
++    char warm_path[128];
      VkQueue queue;
      uint32_t qfam;
      VkCommandPool pool;
-@@ -298,6 +305,7 @@ struct VkrContext {
+@@ -298,6 +312,7 @@ struct VkrContext {
          VkRect2D sc; uint32_t gsc[4]; int color_valid; VkSampleCountFlagBits samples;
      } main;
      VkImage resolved;
@@ -497,7 +513,7 @@ index 799f05e..97c6beb 100644
      VkDeviceMemory resolved_mem;
      VkImageView resolved_view;
      VkFormat depth_fmt;             /* D32_SFLOAT_S8_UINT (or D24S8; D32 = no stencil) */
-@@ -359,6 +367,189 @@ static VkImageAspectFlags ds_aspect(const VkrContext *c)
+@@ -359,6 +374,207 @@ static VkImageAspectFlags ds_aspect(const VkrContext *c)
      return VK_IMAGE_ASPECT_DEPTH_BIT | (c->has_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
  }
  
@@ -667,11 +683,29 @@ index 799f05e..97c6beb 100644
 +void vkr_pipeline_cache_save(VkrContext *c)
 +{
 +    pipeline_cache_save(c);
++    /* Snapshot immutable keys on the existing cache thread. No file IO
++     * on a draw, and no lock held while writing to disk. */
++    pthread_mutex_lock(&c->pj_lock);
++    unsigned n = c->learned_count;
++    pthread_mutex_unlock(&c->pj_lock);
++    if (!c->warm_path[0] || n <= c->saved_count) return;
++    char tmp[160];
++    snprintf(tmp, sizeof tmp, "%s.tmp", c->warm_path);
++    FILE *f = fopen(tmp, "wb");
++    if (!f) return;
++    int ok = fwrite(c->learned, sizeof(WarmKey), n, f) == n;
++    if (fclose(f) || !ok || rename(tmp, c->warm_path)) {
++        remove(tmp);
++        return;
++    }
++    c->saved_count = n;
++    fprintf(stderr, "[VKR] saved %u pipeline keys for next boot\n", n);
 +}
 +#endif /* __FreeBSD__ */
 +
 +/* Create a graphics pipeline under cache_lock, so a concurrent cache save on
-+ * the background thread cannot read the cache while it is being written. */
++ * the background thread cannot read the cache while it is being written. The
++ * VkPipelineCache requires external synchronization between uses. */
 +static VkResult create_pipe_locked(VkrContext *c, VkGraphicsPipelineCreateInfo *pi,
 +                                   VkPipeline *out)
 +{
@@ -687,7 +721,7 @@ index 799f05e..97c6beb 100644
  static void use_frame(VkrContext *c, int i)
  {
      c->cur = i;
-@@ -542,10 +733,12 @@ static int make_image_ms(VkrContext *c, VkFormat fmt, VkImageUsageFlags usage,
+@@ -542,10 +758,12 @@ static int make_image_ms(VkrContext *c, VkFormat fmt, VkImageUsageFlags usage,
      CK(vkCreateImage(c->dev, &ii, NULL, img));
      if (alloc_image(c, *img, mem) != VK_SUCCESS) return 0;
      CK(vkBindImageMemory(c->dev, *img, *mem, 0));
@@ -704,7 +738,7 @@ index 799f05e..97c6beb 100644
      return 1;
  }
  
-@@ -772,7 +965,7 @@ static int make_crt(VkrContext *c)
+@@ -772,7 +990,7 @@ static int make_crt(VkrContext *c)
      pi.pVertexInputState = &vin; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
      pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
      pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->crt_layout;
@@ -713,7 +747,7 @@ index 799f05e..97c6beb 100644
      fprintf(stderr, "[VKR] CRT on: curv %.2f scan %.2f mask %.2f vig %.2f ab %.2f glow %.2f "
              "bright %.2f mpitch %.1f (0 = auto) flicker %.3f noise %.2f\n",
              c->crt_p[0], c->crt_p[1], c->crt_p[2], c->crt_p[3], c->crt_p[4],
-@@ -883,7 +1076,7 @@ static int make_scene(VkrContext *c)
+@@ -883,7 +1101,7 @@ static int make_scene(VkrContext *c)
      pi.pVertexInputState = &vin; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
      pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
      pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->sc_layout;
@@ -722,7 +756,7 @@ index 799f05e..97c6beb 100644
      vkDestroyShaderModule(c->dev, vs, NULL);
      fprintf(stderr, "[VKR] scene pass on: mblur %.2f (near %.0f, mindist %.0f, edge %.2f, cap %.0f,"
              " speed %.3f from %.0f to %.0f, reach %.0f)\n", c->sc_p[0], c->sc_p[1], c->sc_p[2], c->sc_p[3],
-@@ -1033,7 +1226,7 @@ static VkPipeline create_pipeline(VkrContext *c, const uint32_t *key)
+@@ -1033,7 +1251,7 @@ static VkPipeline create_pipeline(VkrContext *c, const uint32_t *key)
      pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->layout;
      {
          double t0 = vkr_now_ms();
@@ -731,7 +765,71 @@ index 799f05e..97c6beb 100644
              fprintf(stderr, "[VKR] pipeline creation failed\n");
              return VK_NULL_HANDLE;
          }
-@@ -1347,6 +1540,65 @@ static VkSampler get_sampler(VkrContext *c, uint32_t au, uint32_t av, int linear
+@@ -1082,6 +1300,13 @@ static void pipe_build(VkrContext *c, struct PipeEntry *e)
+     pthread_mutex_lock(&c->pj_lock);
+     e->built = p;
+     e->state = PJ_DONE;                 /* even if it failed */
++#ifdef __FreeBSD__
++    if (p && !(e->key[7] & 16u) && c->learned_count < PS5_WARM_MAX) {
++        WarmKey *record = &c->learned[c->learned_count++];
++        memcpy(record->words, e->key, sizeof record->words);
++        record->hash = pipe_hash(record->words);
++    }
++#endif
+     if (e->warm && --c->warm_left == 0)
+         log_msg(LOG_INFO, "VKR", "%d pipelines ready %.1f s after they were asked for", c->warm_n,
+                 (vkr_now_ms() - c->warm_t0) / 1000.0);
+@@ -1234,6 +1459,20 @@ static void pipe_prewarm(VkrContext *c)
+         key[7] = (uint32_t)c->samples << 8 | (c->tags ? 16u | (k[i][6] ? 32u : 0u) : 0u);
+         pipe_entry(c, key, 1);
+     }
++#ifdef __FreeBSD__
++    /* R&B first-use stalls: CPU vertices (triangles and lines), plus
++     * the single-sample RGBA offscreen target. Use the same generic
++     * interpreter as get_pipeline until specialization finishes. */
++    if (!c->tags) {
++        uint32_t cpu[8 + VKR_SPEC_WORDS] = {1,0x302,0x303,0x8006,7,0,VKR_TOPO_TRIANGLES};
++        uint32_t rgba[8 + VKR_SPEC_WORDS] = {1,1,0,0x8006,15,1,VKR_TOPO_TRIANGLES,1u << 8};
++        cpu[7] = (uint32_t)c->samples << 8;
++        pipe_entry(c, cpu, 1);
++        pipe_entry(c, rgba, 1);
++        cpu[6] = VKR_TOPO_LINES;
++        pipe_entry(c, cpu, 1);
++    }
++#endif
+ }
+ 
+ /* The workers, and their first jobs: one thread for the specialized
+@@ -1271,6 +1510,28 @@ static void pipe_start(VkrContext *c)
+     if (i < 2)
+         c->spec_sync = 1;               /* every pipeline on the spot */
+     pipe_prewarm(c);
++#ifdef __FreeBSD__
++    const char *prewarm = getenv("RECOMP_VKR_PREWARM");
++    if (!c->spec_sync && !c->tags && !(prewarm && *prewarm == '0')) {
++        snprintf(c->warm_path, sizeof c->warm_path,
++                 "/data/SSX3/radv-shader-cache/warm-v1-%u.bin", (unsigned)c->samples);
++        FILE *f = fopen(c->warm_path, "rb");
++        if (f) {
++            WarmKey record;
++            int before = c->npipes;
++            for (int j = 0; j < PS5_WARM_MAX && fread(&record,sizeof record,1,f)==1; j++) {
++                const uint32_t *k = record.words;
++                if (record.hash != pipe_hash(k) || k[0] > 1 || k[4] > 15 || k[5] > 1 ||
++                    k[6] > VKR_TOPO_POINTS || (k[7] & 0xfeu) ||
++                    ((k[7] >> 8) != 1 && (k[7] >> 8) != (unsigned)c->samples) ||
++                    k[8] > 1 || (k[8] && !c->spec)) continue;
++                pipe_entry(c, k, 1);
++            }
++            fclose(f);
++            fprintf(stderr,"[VKR] prequeued %d additional pipelines before gameplay\n", c->npipes-before);
++        }
++    }
++#endif
+ }
+ 
+ /* Pipeline for one blend/write-mask/combiner combination (depth state is
+@@ -1347,6 +1608,65 @@ static VkSampler get_sampler(VkrContext *c, uint32_t au, uint32_t av, int linear
  
  extern VkPhysicalDevice vkr_pick_device(VkInstance inst, int say);     /* vkr_probe.c */
  
@@ -797,7 +895,7 @@ index 799f05e..97c6beb 100644
  VkrContext *vkr_create(void)
  {
      VkrContext *c = (VkrContext *)calloc(1, sizeof *c);
-@@ -1375,6 +1627,14 @@ VkrContext *vkr_create(void)
+@@ -1375,6 +1695,14 @@ VkrContext *vkr_create(void)
      c->cur_off = -1;
      app.pApplicationName = "ssx3"; app.apiVersion = VKR_API_VERSION;
      ii.pApplicationInfo = &app;
@@ -812,7 +910,7 @@ index 799f05e..97c6beb 100644
      if (vkCreateInstance(&ii, NULL, &c->inst) != VK_SUCCESS) goto fail;
      if ((c->phys = vkr_pick_device(c->inst, 1)) == VK_NULL_HANDLE) goto fail;
      {
-@@ -1537,6 +1797,10 @@ VkrContext *vkr_create(void)
+@@ -1537,6 +1865,10 @@ VkrContext *vkr_create(void)
          di.ppEnabledExtensionNames = n ? exts : NULL;
      }
      if (vkCreateDevice(c->phys, &di, NULL, &c->dev) != VK_SUCCESS) goto fail;
@@ -823,7 +921,7 @@ index 799f05e..97c6beb 100644
      vkr_push_desc = (PFN_vkCmdPushDescriptorSet)vkGetDeviceProcAddr(c->dev, "vkCmdPushDescriptorSet");
      if (!vkr_push_desc)
          vkr_push_desc = (PFN_vkCmdPushDescriptorSet)vkGetDeviceProcAddr(c->dev, "vkCmdPushDescriptorSetKHR");
-@@ -1648,6 +1912,7 @@ VkrContext *vkr_create(void)
+@@ -1648,6 +1980,7 @@ VkrContext *vkr_create(void)
          if (c->scene)
              fprintf(stderr, "[VKR] rider tags %s\n", c->tags ? "on" : c->dual_src ? "off" : "off (no dualSrcBlend)");
      }
@@ -831,7 +929,7 @@ index 799f05e..97c6beb 100644
      pipe_start(c);
      return c;
  fail:
-@@ -1673,8 +1938,12 @@ static void free_target(VkrContext *c)
+@@ -1673,8 +2006,13 @@ static void free_target(VkrContext *c)
          if (fr->rb_mem) vkFreeMemory(c->dev, fr->rb_mem, NULL);
          if (fr->rbh) vkDestroyBuffer(c->dev, fr->rbh, NULL);
          if (fr->rbh_mem) vkFreeMemory(c->dev, fr->rbh_mem, NULL);
@@ -840,11 +938,12 @@ index 799f05e..97c6beb 100644
          fr->rb = fr->rbh = VK_NULL_HANDLE;
          fr->rb_mem = fr->rbh_mem = VK_NULL_HANDLE;
 +        fr->rbh_img = VK_NULL_HANDLE;
++        fr->rbh_img_ready = 0;
 +        fr->rbh_img_mem = VK_NULL_HANDLE;
      }
      free_image(c, &c->down, &c->down_mem, &c->down_view);
      free_image(c, &c->crt_in, &c->crt_in_mem, &c->crt_in_view);
-@@ -1843,6 +2112,11 @@ void vkr_destroy(VkrContext *c)
+@@ -1843,6 +2181,11 @@ void vkr_destroy(VkrContext *c)
      for (int i = VKR_FRAMES; i < VKR_FRAMES + VKR_XFRAMES; i++)
          vkDestroyFence(c->dev, c->fr[i].fence, NULL);
      vkDestroyCommandPool(c->dev, c->pool, NULL);
@@ -856,7 +955,7 @@ index 799f05e..97c6beb 100644
      vkDestroyDevice(c->dev, NULL);
      vkDestroyInstance(c->inst, NULL);
      free(c);
-@@ -1964,10 +2238,21 @@ static int make_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
+@@ -1964,10 +2307,21 @@ static int make_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
              return 0;
          c->fr[f].rb_map = (uint8_t *)map;
          if (c->scale != 1.0f || c->scale_x != 1.0f) {
@@ -882,7 +981,93 @@ index 799f05e..97c6beb 100644
          }
      }
      if (c->scale != 1.0f || c->scale_x != 1.0f)
-@@ -3614,6 +3899,40 @@ static int flip_submit(VkrContext *c)
+@@ -2007,7 +2361,8 @@ static void prof_mark(VkrContext *c, const VkrDrawState *st, uint32_t nidx, int
+ {
+     VkrFrame *fr = &c->fr[c->cur];
+     VkrProfDraw *m;
+-    if (c->prof_thr <= 0 || !fr->qreset || fr->nq >= VKR_PROF_MAX || (st && c->prof_frame))
++    if (c->prof_thr <= 0 || !fr->qreset || fr->nq >= VKR_PROF_MAX ||
++        (c->prof_frame && (st || fr->nq >= 2)))
+         return;
+     m = &fr->meta[fr->nq];
+     memset(m, 0, sizeof *m);
+@@ -2041,18 +2396,27 @@ static void prof_report(VkrContext *c, int slot)
+     total = (double)(ts[n - 1] - ts[0]) * c->ts_period / 1e6;
+     {
+         /* every 120 frames: the GPU frame time's average and maximum */
+-        static double sum, mx;
+-        static unsigned nf, passes;
++        static double sum, mx, last_submit, max_gap, max_done;
++        static unsigned nf, passes, gpu_late, submit_late;
++        double gap = last_submit ? fr->submit_ms - last_submit : 0;
++        double done = vkr_now_ms() - fr->submit_ms;
++        last_submit = fr->submit_ms;
++        if (gap > max_gap) max_gap = gap;
++        if (done > max_done) max_done = done;
++        if (gap > 20.0) submit_late++;
++        if (total > 1000.0 / 60.0) gpu_late++;
+         sum += total; nf++;
+         passes += fr->npass;
+         if (total > mx) mx = total;
+         if (nf == 120) {
+-            fprintf(stderr, "[GPUPROF] 120 frames: GPU avg %.2f ms, max %.2f ms, %.1f passes\n",
+-                    sum / nf, mx, (double)passes / nf);
++            fprintf(stderr, "[GPUPROF] 120 frames: GPU avg %.2f ms, max %.2f ms, %.1f passes"
++                    " gpu_over_budget=%u submit_gap_max=%.2f submit_over20=%u submit_to_done_max=%.2f ms\n",
++                    sum / nf, mx, (double)passes / nf, gpu_late, max_gap, submit_late, max_done);
++            max_gap = max_done = 0; gpu_late = submit_late = 0;
+             sum = mx = 0; nf = passes = 0;
+         }
+     }
+-    if (total < c->prof_thr || c->prof_said >= 60)
++    if (c->prof_frame || total < c->prof_thr || c->prof_said >= 60)
+         return;
+     c->prof_said++;
+     for (k = 0; k < 8; k++) top[k] = -1;
+@@ -2142,7 +2506,7 @@ static int begin_cmd(VkrContext *c)
+     CK(vkBeginCommandBuffer(c->cmd, &bi));
+     c->recording = 1;
+     if (c->prof_thr > 0 && !c->fr[c->cur].qreset) {
+-        vkCmdResetQueryPool(c->cmd, c->fr[c->cur].qp, 0, VKR_PROF_MAX);
++        vkCmdResetQueryPool(c->cmd, c->fr[c->cur].qp, 0, c->prof_frame ? 2 : VKR_PROF_MAX);
+         c->fr[c->cur].qreset = 1;
+         c->fr[c->cur].nq = 0;
+         c->fr[c->cur].npass = 0;
+@@ -3600,7 +3964,24 @@ static int flip_submit(VkrContext *c)
+         /* MSAA: the samples averaged once per frame, here; draws keep
+          * accumulating into the multisampled target until then. */
+         VkImageResolve rs = {0};
+-        barrier(c, c->resolved, VK_IMAGE_ASPECT_COLOR_BIT,
++#ifdef __FreeBSD__
++        /* Resolve directly into the slot owned by the flip thread. Both
++         * destinations are single-sample BGRA8, with identical extents.
++         * Keep CRT, intermediate frames and menu composition unchanged. */
++        if (gpu_present_on() && c->fr[slot].rbh_img && !c->crt_in &&
++            !c->hf_extra && !c->sh_off && !is_pillarboxed(c)) {
++            static int announced;
++            frame = c->fr[slot].rbh_img;
++            c->fr[slot].rbh_img_ready = 1;
++            if (!announced) {
++                fprintf(stderr, "[VKR] direct MSAA resolve to flip slot %ux%u\n", c->sw, c->sh);
++                announced = 1;
++            }
++        }
++#endif
++        /* UNDEFINED discards the old pixels. The transfer dependency still
++         * orders this write after the previous presenter's read. */
++        barrier(c, frame, VK_IMAGE_ASPECT_COLOR_BIT,
+                 VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                 VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                 VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+@@ -3608,12 +3989,46 @@ static int flip_submit(VkrContext *c)
+         rs.dstSubresource = rs.srcSubresource;
+         rs.extent.width = c->sw; rs.extent.height = c->sh; rs.extent.depth = 1;
+         vkCmdResolveImage(c->cmd, c->color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+-                          c->resolved, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rs);
+-        barrier(c, c->resolved, VK_IMAGE_ASPECT_COLOR_BIT,
++                          frame, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rs);
++        barrier(c, frame, VK_IMAGE_ASPECT_COLOR_BIT,
+                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                  VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
      }
@@ -923,13 +1108,15 @@ index 799f05e..97c6beb 100644
      cp.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
      cp.imageSubresource.layerCount = 1;
      cp.imageExtent.depth = 1;
-@@ -3643,8 +3962,41 @@ static int flip_submit(VkrContext *c)
+@@ -3643,8 +4058,43 @@ static int flip_submit(VkrContext *c)
          int sh_ok = shared_copy(c, slot, out);
          if ((!sh_ok && !c->hf_extra) || c->want_full) {
              c->fr[slot].rbh_w = c->sw; c->fr[slot].rbh_h = c->sh;
 -            vkCmdCopyImageToBuffer(c->cmd, out, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 -                                   c->fr[slot].rbh, 1, &cp);
-+            if (gpu_present_on() && c->fr[slot].rbh_img) {
++            if (out == c->fr[slot].rbh_img && out != VK_NULL_HANDLE) {
++                /* Already resolved and transitioned to TRANSFER_SRC above. */
++            } else if (gpu_present_on() && c->fr[slot].rbh_img) {
 +                /* The finished image goes to a per-frame image the presenter
 +                 * blits straight to the swapchain: no 33 MB @4K readback
 +                 * through the CPU, no re-upload. The copy is part of this
@@ -967,7 +1154,7 @@ index 799f05e..97c6beb 100644
          }
          if (!c->hf_extra) {             /* an image between game frames: the window's only */
          barrier(c, c->down, VK_IMAGE_ASPECT_COLOR_BIT,
-@@ -3792,6 +4144,18 @@ const uint8_t *vkr_frame_pixels_full(VkrContext *c, int slot, uint32_t *w, uint3
+@@ -3792,6 +4242,18 @@ const uint8_t *vkr_frame_pixels_full(VkrContext *c, int slot, uint32_t *w, uint3
      return c->fr[slot].rbh_map;
  }
  
@@ -1018,7 +1205,7 @@ index 31f528f..c10fe37 100644
 +
  #endif
 diff --git a/src/vk/vkr_backend.c b/src/vk/vkr_backend.c
-index bff1f46..b8a5298 100644
+index bff1f46..f6d615d 100644
 --- a/src/vk/vkr_backend.c
 +++ b/src/vk/vkr_backend.c
 @@ -22,8 +22,9 @@
@@ -1214,7 +1401,10 @@ index bff1f46..b8a5298 100644
      return 1;
  }
  
-@@ -3445,7 +3494,18 @@
+@@ -3442,12 +3491,23 @@ static void be_flip(const Nv2aTarget *t)
+ 
+ static const Nv2aExecBackend s_backend = {be_draw, be_clear, be_flip, be_draw_vsh};
+ 
 +#ifdef __FreeBSD__
 +VkrContext *ps5_setup_context(void)
 +{
@@ -1234,3 +1424,5 @@ index bff1f46..b8a5298 100644
 +    ps5_start_game_monitors();
 +#endif
      if (pthread_create(&th, NULL, flip_thread, NULL) != 0)
+         return 0;
+     pthread_detach(th);

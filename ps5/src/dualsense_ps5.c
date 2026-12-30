@@ -51,7 +51,14 @@ typedef struct { uint8_t low,high; } Motors;
 static Sample queue[16];
 static atomic_uint rd,wr,running,offline,overflow,won;
 static pthread_t worker;
-static int handle,trace;
+static atomic_int handle;
+static int trace;
+static atomic_int rebound;
+void ssx3_DsRebind(int32_t pad)
+{
+    atomic_store(&handle,pad);
+    atomic_store(&rebound,1);
+}
 static int enabled=1, gain=70, terrain=65, impacts=100, lights=1, collisions=100;
 static int environment=70,snow=1;
 static float sat(float x) { return x<0 ? 0 : x>1 ? 1 : x; }
@@ -309,6 +316,7 @@ static void *output(void *arg)
             info_wait=port>=0?47:25;
         }
         info_wait--;
+        changed |= atomic_exchange(&rebound,0);
         int lost=atomic_load(&offline)||detached;
         if (lost || changed || disconnected!=lost || atomic_exchange(&overflow,0)) {
             r=end;
